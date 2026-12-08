@@ -149,12 +149,15 @@ export function App() {
   }, [currentUser])
 
   const handleLogout = async () => {
-    await logout()
+    const res = await logout()
     setCurrentUser(null)
     setSnapshot(null)
     setCpuHistory([])
     setNetHistory([])
     setActiveAlerts([])
+    if (res?.cfLogoutUrl) {
+      window.location.href = res.cfLogoutUrl
+    }
   }
 
   // Guard navigation against unauthorized tab access

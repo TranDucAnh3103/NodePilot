@@ -319,6 +319,37 @@ func (s *AuthService) IssueTokensForUser(ctx context.Context, user *domain.User)
 	return accessToken, refreshToken, nil
 }
 
+// GetPrimaryRootUser returns the primary enabled root/admin account for Cloudflare Access SSO.
+func (s *AuthService) GetPrimaryRootUser(ctx context.Context) (*domain.User, error) {
+	if u, err := s.repo.GetUserByUsername(ctx, "stephen3103"); err == nil && u != nil && u.Enabled {
+		return u, nil
+	}
+	users, err := s.repo.ListUsers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range users {
+		if u != nil && u.Enabled && (u.IsRoot() || u.Role == domain.RoleAdmin) {
+			return u, nil
+		}
+	}
+	return nil, domain.ErrUserNotFound
+}
+
+// IssueCloudflareAccessToken mints a short-lived access JWT for a Cloudflare Access-verified user
+// without creating a persistent 7-day refresh session.
+func (s *AuthService) IssueCloudflareAccessToken(ctx context.Context) (string, *domain.User, error) {
+	user, err := s.GetPrimaryRootUser(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	accessToken, err := s.jwtManager.GenerateAccessToken(user.ID, user.Username, user.Role)
+	if err != nil {
+		return "", nil, fmt.Errorf("failed to generate access token: %w", err)
+	}
+	return accessToken, user, nil
+}
+
 func (s *AuthService) createSession(userID string) (string, *domain.Session, error) {
 	rawBytes := make([]byte, 32)
 	if _, err := rand.Read(rawBytes); err != nil {

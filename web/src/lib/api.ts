@@ -39,13 +39,21 @@ export function buildApiUrl(path: string): string {
 }
 
 let inMemoryToken: string | null = null
+let cfAccessAuth = false
 
 export function setAccessToken(token: string | null) {
   inMemoryToken = token
+  if (!token) {
+    cfAccessAuth = false
+  }
 }
 
 export function getAccessToken(): string | null {
   return inMemoryToken
+}
+
+export function isCloudflareAccessSession(): boolean {
+  return cfAccessAuth
 }
 
 export async function login(username: string, password: string): Promise<{ accessToken: string; user: User }> {
@@ -111,17 +119,25 @@ export async function refreshToken(): Promise<string> {
   }
 
   setAccessToken(json.data.accessToken)
+  cfAccessAuth = json.data?.authProvider === 'cloudflare_access'
   return json.data.accessToken
 }
 
-export async function logout(): Promise<void> {
+export async function logout(): Promise<{ cfLogoutUrl?: string }> {
+  const wasCFAccess = cfAccessAuth
   try {
-    await fetch(buildApiUrl('/api/v1/auth/logout'), {
+    const res = await fetch(buildApiUrl('/api/v1/auth/logout'), {
       method: 'POST',
       credentials: 'include',
     })
+    const json = await res.json().catch(() => ({}))
+    const cfLogoutUrl = json?.data?.cfLogoutUrl || (wasCFAccess ? '/cdn-cgi/access/logout' : undefined)
+    return { cfLogoutUrl }
+  } catch {
+    return { cfLogoutUrl: wasCFAccess ? '/cdn-cgi/access/logout' : undefined }
   } finally {
     setAccessToken(null)
+    cfAccessAuth = false
   }
 }
 

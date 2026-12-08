@@ -49,6 +49,11 @@ type Config struct {
 	TasksConfigPath string
 	FileRoots       string
 	Production      bool
+
+	// --- Cloudflare Access SSO ---
+	CFAccessTeamDomain    string
+	CFAccessAUD           string
+	CFAccessAllowedEmails []string
 }
 
 var GitCommit = "78559ae"
@@ -126,6 +131,14 @@ func LoadConfig() *Config {
 		fileRoots = "managed=" + filepath.Join(dataDir, "managed")
 	}
 
+	var cfAllowEmails []string
+	for _, e := range strings.Split(os.Getenv("HSCC_CF_ACCESS_ALLOW_EMAILS"), ",") {
+		e = strings.TrimSpace(e)
+		if e != "" {
+			cfAllowEmails = append(cfAllowEmails, e)
+		}
+	}
+
 	return &Config{
 		Host:                 host,
 		Port:                 port,
@@ -148,8 +161,11 @@ func LoadConfig() *Config {
 		BackupDir:            backupDir,
 		BackupKeep:           getInt("HSCC_BACKUP_KEEP", 5, 1),
 		TasksConfigPath:      tasksPath,
-		FileRoots:            fileRoots,
-		Production:           production,
+		FileRoots:             fileRoots,
+		Production:            production,
+		CFAccessTeamDomain:    getEnv("HSCC_CF_ACCESS_TEAM_DOMAIN", ""),
+		CFAccessAUD:           getEnv("HSCC_CF_ACCESS_AUD", ""),
+		CFAccessAllowedEmails: cfAllowEmails,
 	}
 }
 
