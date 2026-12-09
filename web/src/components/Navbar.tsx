@@ -1,12 +1,23 @@
 import React from 'react'
-import { motion } from 'motion/react'
-import { User as UserIcon, LogOut, ShieldCheck, Wifi, RefreshCw, ArrowUpCircle, Menu, X } from 'lucide-react'
+import {
+  LogOut,
+  ShieldCheck,
+  RefreshCw,
+  ArrowUpCircle,
+  Menu,
+  X,
+  Wifi,
+  WifiOff,
+} from 'lucide-react'
 import { User } from '../types'
-import { spring } from '../lib/motion'
+import { isUserRoot } from '../lib/permissions'
+import { UserAvatar } from './ui/UserAvatar'
+import { StateSwapIcon } from './ui/MotionPrimitives'
 
 interface NavbarProps {
   user: User | null
   hostname: string
+  currentTabLabel: string
   isStale: boolean
   hasUpdate?: boolean
   isCheckingUpdate?: boolean
@@ -19,6 +30,7 @@ interface NavbarProps {
 export const Navbar: React.FC<NavbarProps> = ({
   user,
   hostname,
+  currentTabLabel,
   isStale,
   hasUpdate = false,
   isCheckingUpdate = false,
@@ -27,111 +39,108 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenUpdateModal,
   onLogout,
 }) => {
+  const isRoot = isUserRoot(user)
+
   return (
-    <header className="h-16 border-b border-slate-800 bg-slate-900/60 backdrop-blur px-3 sm:px-6 flex items-center justify-between sticky top-0 z-40 select-none">
-      <div className="flex items-center space-x-2 sm:space-x-3.5">
+    <header className="h-14 border-b-2 border-[var(--ink)] bg-[var(--paper)]/95 backdrop-blur-sm px-3 sm:px-5 lg:px-6 flex items-center justify-between gap-2 sticky top-0 z-40">
+      <div className="flex items-center gap-2.5 min-w-0">
         {onToggleMobileMenu && (
           <button
             type="button"
+            id="np-drawer-open"
             onClick={onToggleMobileMenu}
-            aria-label="Toggle Navigation Menu"
-            className="p-2 -ml-1 text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 rounded-xl md:hidden transition-colors cursor-pointer"
+            aria-label={isMobileMenuOpen ? 'Đóng menu điều hướng' : 'Mở menu điều hướng'}
+            aria-expanded={isMobileMenuOpen}
+            aria-controls="np-mobile-drawer"
+            className="lg:hidden w-11 h-11 -ml-1 rounded-lg border-[1.5px] border-[var(--ink)] bg-[var(--surface)] text-[var(--ink)] flex items-center justify-center cursor-pointer shadow-[2px_2px_0_var(--ink)] hover:bg-[var(--yellow)] shrink-0"
           >
-            {isMobileMenuOpen ? <X className="w-5 h-5 text-indigo-400" /> : <Menu className="w-5 h-5" />}
+            <StateSwapIcon stateKey={isMobileMenuOpen ? 'open' : 'closed'}>
+              {isMobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </StateSwapIcon>
           </button>
         )}
 
-        <div className="w-8 h-8 rounded-xl overflow-hidden flex items-center justify-center p-0.5 border border-indigo-500/25 bg-slate-900/90 shadow-md shadow-indigo-600/10">
-          <img src="/icon.svg" alt="NodePilot Logo" className="w-full h-full object-contain" />
+        <div className="flex lg:hidden items-center gap-2 min-w-0">
+          <img src="/icon.svg" alt="" aria-hidden="true" className="w-6 h-6 shrink-0" />
+          <span className="font-hand text-xl text-[var(--ink)] leading-none truncate">NodePilot</span>
+          <span className="text-[var(--muted)] text-xs hidden sm:inline">/</span>
+          <span className="text-xs font-bold text-[var(--ink)] truncate hidden sm:inline">{currentTabLabel}</span>
         </div>
 
-        <div>
-          <div className="flex items-center space-x-2">
-            <span className="font-semibold text-slate-100 text-xs sm:text-sm tracking-tight truncate max-w-[120px] sm:max-w-none">
-              {hostname || 'Home Server'}
-            </span>
-            <span className="flex h-2 w-2 relative">
-              <span
-                className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
-                  isStale ? 'bg-amber-400' : 'bg-emerald-400'
-                }`}
-              ></span>
-              <span
-                className={`relative inline-flex rounded-full h-2 w-2 ${
-                  isStale ? 'bg-amber-500' : 'bg-emerald-500'
-                }`}
-              ></span>
-            </span>
-          </div>
-          <div className="hidden sm:flex items-center space-x-1.5 text-xs text-slate-400">
-            <Wifi className="w-3 h-3 text-emerald-400" />
-            <span>Tailscale Mesh Network</span>
-          </div>
+        <div className="hidden lg:flex items-center gap-3 min-w-0">
+          <span className="text-sm font-extrabold tracking-tight text-[var(--ink)] truncate">
+            {currentTabLabel}
+          </span>
+          <span className="text-[var(--border-ink)]" aria-hidden="true">
+            |
+          </span>
+          <span className="font-mono text-xs font-semibold text-[var(--muted)] truncate">{hostname}</span>
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-[var(--ink)] text-[11px] font-bold ${
+              isStale ? 'bg-[var(--yellow)] text-[var(--ink)]' : 'bg-[var(--green)] text-[#14532d]'
+            }`}
+          >
+            {isStale ? <WifiOff className="w-3 h-3" /> : <Wifi className="w-3 h-3" />}
+            <span>{isStale ? 'Mất kết nối' : 'Trực tiếp'}</span>
+          </span>
         </div>
       </div>
 
-      <div className="flex items-center space-x-2 sm:space-x-3">
+      <div className="flex items-center gap-2 shrink-0">
         {onOpenUpdateModal && (
-          <motion.button
-            whileTap={{ scale: 0.95 }}
-            transition={spring.press}
+          <button
+            type="button"
             onClick={onOpenUpdateModal}
-            className={`flex items-center space-x-1.5 py-1.5 px-2.5 sm:px-3 rounded-full text-xs font-medium cursor-pointer transition-colors border ${
-              hasUpdate
-                ? 'bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25'
-                : 'bg-slate-800/60 text-slate-300 border-slate-700/60 hover:bg-slate-800 hover:text-white'
+            aria-label={hasUpdate ? 'Có bản cập nhật mới — mở chi tiết' : 'Kiểm tra cập nhật hệ thống'}
+            className={`np-btn text-xs ${
+              hasUpdate ? 'bg-[var(--yellow)] text-[var(--ink)]' : 'bg-[var(--surface)] text-[var(--ink)]'
             }`}
-            title="Quét phiên bản mới từ Git"
           >
             {hasUpdate ? (
               <>
-                <ArrowUpCircle className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
-                <span className="font-semibold hidden xs:inline sm:inline">Có bản mới</span>
+                <ArrowUpCircle className="w-4 h-4 text-[var(--accent)]" />
+                <span className="hidden sm:inline">Có bản mới</span>
               </>
             ) : (
               <>
-                <RefreshCw className={`w-3.5 h-3.5 text-indigo-400 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${isCheckingUpdate ? 'animate-spin motion-reduce:animate-none' : ''}`}
+                />
                 <span className="hidden sm:inline">Cập nhật</span>
               </>
             )}
-          </motion.button>
+          </button>
         )}
 
-        {user && (() => {
-          const isRoot =
-            user.role === 'root' ||
-            user.username === 'stephen3103' ||
-            user.username === 'tranducanh31032006@gmail.com'
-          return (
-            <div className="flex items-center space-x-1.5 sm:space-x-2 bg-slate-800/60 py-1 sm:py-1.5 px-2 sm:px-3 rounded-full border border-slate-700/60">
-              <UserIcon className="w-3.5 h-3.5 text-slate-400" />
-              <span className="text-xs font-medium text-slate-200 hidden sm:inline max-w-[100px] truncate">
-                {user.username}
-              </span>
-              {isRoot ? (
-                <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center gap-1 font-mono">
-                  <ShieldCheck className="w-3 h-3 text-amber-400" />
-                  ROOT
-                </span>
-              ) : (
-                <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 flex items-center gap-1 font-mono">
-                  <ShieldCheck className="w-3 h-3" />
-                  {user.role}
-                </span>
-              )}
-            </div>
-          )
-        })()}
+        {user && (
+          <div className="inline-flex items-center gap-2 px-2 py-1 min-h-9 rounded-lg border-[1.5px] border-[var(--ink)] bg-[var(--surface)]">
+            <UserAvatar username={user.username} isRoot={isRoot} size="xs" />
+            <span className="text-xs font-semibold text-[var(--ink)] hidden md:inline max-w-[120px] truncate">
+              {user.username}
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono text-[10px] font-bold uppercase ${
+                isRoot
+                  ? 'bg-[var(--ink)] text-[var(--yellow)]'
+                  : 'bg-[var(--blue)] text-[#1e3a8a] border border-[var(--ink)]'
+              }`}
+            >
+              <ShieldCheck className="w-3 h-3" />
+              <span>{isRoot ? 'ROOT' : user.role}</span>
+            </span>
+          </div>
+        )}
 
-        <motion.button
-          whileTap={{ scale: 0.92 }}
-          transition={spring.press}
+        <button
+          type="button"
           onClick={onLogout}
-          className="p-1.5 sm:p-2 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer"
+          aria-label="Đăng xuất khỏi hệ thống"
           title="Đăng xuất"
+          className="w-11 h-11 sm:w-auto sm:h-9 sm:px-3 rounded-lg border-[1.5px] border-[var(--ink)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--pink)] hover:text-[var(--accent-dark)] flex items-center justify-center gap-1.5 cursor-pointer text-xs font-bold shadow-[2px_2px_0_var(--ink)] transition-colors"
         >
           <LogOut className="w-4 h-4" />
-        </motion.button>
+          <span className="hidden xl:inline">Đăng xuất</span>
+        </button>
       </div>
     </header>
   )

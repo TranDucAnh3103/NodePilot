@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react'
-import { motion, AnimatePresence } from 'motion/react'
-import { Terminal, X, RefreshCw, Copy, Check } from 'lucide-react'
-import { spring, transition } from '../lib/motion'
+import React, { useState, useEffect, useCallback } from 'react'
+import { Terminal, RefreshCw, Copy, Check } from 'lucide-react'
+import { ModalDialog } from './ui/ModalDialog'
+import { ErrorBanner } from './ui/Primitives'
+import { StateSwapIcon, StateSwapLabel } from './ui/MotionPrimitives'
 
 interface LogModalProps {
   isOpen: boolean
@@ -23,7 +24,7 @@ export const LogModal: React.FC<LogModalProps> = ({
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState<boolean>(false)
 
-  const loadLogs = async () => {
+  const loadLogs = useCallback(async () => {
     setIsLoading(true)
     setError(null)
     try {
@@ -35,7 +36,7 @@ export const LogModal: React.FC<LogModalProps> = ({
     } finally {
       setIsLoading(false)
     }
-  }
+  }, [fetchLogs])
 
   useEffect(() => {
     if (isOpen) {
@@ -44,7 +45,7 @@ export const LogModal: React.FC<LogModalProps> = ({
       setLogs('')
       setError(null)
     }
-  }, [isOpen])
+  }, [isOpen, loadLogs])
 
   const handleCopy = () => {
     if (!logs) return
@@ -53,94 +54,66 @@ export const LogModal: React.FC<LogModalProps> = ({
     setTimeout(() => setCopied(false), 2000)
   }
 
-  if (!isOpen) return null
-
   return (
-    <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-        {/* Backdrop */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={transition.overlay}
-          onClick={onClose}
-          className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm"
-        />
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      title={title}
+      subtitle={subtitle}
+      size="lg"
+      icon={<Terminal className="w-5 h-5" />}
+      footer={
+        <div className="w-full flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]">
+          <span>Dữ liệu logs đã tự động lọc bí mật (Secret Redacted) · Tối đa 200 dòng mới nhất</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={loadLogs}
+              disabled={isLoading}
+              className="np-btn text-xs"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin motion-reduce:animate-none' : ''}`}
+              />
+              <span>Làm mới</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleCopy}
+              disabled={!logs || isLoading}
+              className="np-btn text-xs"
+            >
+              <StateSwapIcon stateKey={copied ? 'copied' : 'copy'}>
+                {copied ? <Check className="w-3.5 h-3.5 text-[var(--ink-green)]" /> : <Copy className="w-3.5 h-3.5" />}
+              </StateSwapIcon>
+              <StateSwapLabel
+                stateKey={copied ? 'copied' : 'copy'}
+                idleLabel="Sao chép"
+                activeLabel="Đã chép"
+                isActive={copied}
+              />
+            </button>
+            <button type="button" onClick={onClose} className="np-btn-primary text-xs">
+              Đóng
+            </button>
+          </div>
+        </div>
+      }
+    >
+      <div className="space-y-3">
+        {error && <ErrorBanner title="Lỗi tải logs" message={error} onRetry={loadLogs} />}
 
-        {/* Modal Window */}
-        <motion.div
-          initial={{ opacity: 0, scale: 0.95, y: 8 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.95, y: 8 }}
-          transition={spring.dialog}
-          className="relative w-full max-w-4xl bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl z-10 flex flex-col max-h-[85vh] overflow-hidden"
-        >
-          {/* Header */}
-          <div className="p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between bg-slate-900/90">
-            <div className="flex items-center space-x-3">
-              <div className="p-2 bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 rounded-xl">
-                <Terminal className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-100 font-mono">{title}</h3>
-                <p className="text-xs text-slate-400 font-mono">{subtitle}</p>
-              </div>
+        <div className="rounded-xl border-[1.5px] border-[var(--ink)] bg-[#161513] text-[#f4f2ec] font-mono text-xs leading-relaxed p-4 max-h-[55dvh] overflow-y-auto">
+          {isLoading ? (
+            <div className="flex items-center justify-center py-12 gap-2 text-[#c8c3b8]">
+              <RefreshCw className="w-4 h-4 animate-spin motion-reduce:animate-none" />
+              <span>Đang truyền dữ liệu logs từ máy chủ...</span>
             </div>
-
-            <div className="flex items-center space-x-2">
-              <button
-                onClick={loadLogs}
-                disabled={isLoading}
-                title="Làm mới logs"
-                className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-              >
-                <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
-              </button>
-              <button
-                onClick={handleCopy}
-                disabled={!logs || isLoading}
-                title="Sao chép toàn bộ logs"
-                className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-              >
-                {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-              </button>
-              <button
-                onClick={onClose}
-                className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          {/* Log Stream Content */}
-          <div className="flex-1 p-4 bg-slate-950 font-mono text-xs text-slate-300 overflow-y-auto selection:bg-indigo-500 selection:text-white leading-relaxed">
-            {isLoading && (
-              <div className="flex items-center justify-center py-16 text-slate-500 space-x-2">
-                <RefreshCw className="w-4 h-4 animate-spin text-indigo-400" />
-                <span>Đang truyền dữ liệu logs từ máy chủ...</span>
-              </div>
-            )}
-
-            {error && (
-              <div className="p-4 bg-rose-500/10 border border-rose-500/20 text-rose-400 rounded-xl">
-                Lỗi tải logs: {error}
-              </div>
-            )}
-
-            {!isLoading && !error && (
-              <pre className="whitespace-pre-wrap break-all">{logs}</pre>
-            )}
-          </div>
-
-          {/* Footer */}
-          <div className="px-4 py-3 bg-slate-900 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-500">
-            <span>Dữ liệu logs đã tự động được lọc và ẩn mật khẩu/token bí mật (Secret Redacted).</span>
-            <span className="font-mono">Tối đa 200 dòng mới nhất</span>
-          </div>
-        </motion.div>
+          ) : (
+            <pre className="whitespace-pre-wrap break-all m-0">{logs}</pre>
+          )}
+        </div>
       </div>
-    </AnimatePresence>
+    </ModalDialog>
   )
 }

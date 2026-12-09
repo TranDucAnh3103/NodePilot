@@ -1,26 +1,24 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { motion } from 'motion/react'
-import {
-  Cpu,
-  Search,
-  RefreshCw,
-  HardDrive,
-  ShieldCheck,
-  AlertCircle,
-  Hash,
-  Terminal,
-  Square,
-  Lock,
-} from 'lucide-react'
-import { spring, transition } from '../lib/motion'
+import { Search, RefreshCw, Square, Cpu } from 'lucide-react'
 import { Pagination } from '../components/Pagination'
 import { ConfirmModal } from '../components/ConfirmModal'
 import { ProcessInfo, User } from '../types'
 import { getProcesses, killProcess } from '../lib/api'
 import { isUserRoot, canUserEditTab } from '../lib/permissions'
+import { PageHeader, StatusBadge, ErrorBanner, EmptyState, BadgeTone } from '../components/ui/Primitives'
 
 interface ProcessesViewProps {
   currentUser?: User | null
+}
+
+const CATEGORY_TONES: Record<string, { label: string; tone: BadgeTone }> = {
+  hscc: { label: 'HSCC', tone: 'ink' },
+  wavelink: { label: 'Wavelink', tone: 'blue' },
+  docker: { label: 'Docker', tone: 'blue' },
+  database: { label: 'Database', tone: 'yellow' },
+  network: { label: 'Network', tone: 'green' },
+  web: { label: 'Web/Proxy', tone: 'green' },
+  system: { label: 'System', tone: 'neutral' },
 }
 
 export const ProcessesView: React.FC<ProcessesViewProps> = ({ currentUser }) => {
@@ -34,7 +32,6 @@ export const ProcessesView: React.FC<ProcessesViewProps> = ({ currentUser }) => 
   const [currentPage, setCurrentPage] = useState<number>(1)
   const pageSize = 12
 
-  // Kill confirmation modal state
   const [activeModal, setActiveModal] = useState<ProcessInfo | null>(null)
   const [isProcessing, setIsProcessing] = useState(false)
 
@@ -52,8 +49,7 @@ export const ProcessesView: React.FC<ProcessesViewProps> = ({ currentUser }) => 
       const data = await getProcesses(sortBy, 300)
       setProcesses(data)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Không thể tải danh sách tiến trình'
-      setError(msg)
+      setError(err instanceof Error ? err.message : 'Không thể tải danh sách tiến trình')
     } finally {
       setIsLoading(false)
     }
@@ -72,8 +68,7 @@ export const ProcessesView: React.FC<ProcessesViewProps> = ({ currentUser }) => 
       await loadProcesses()
       setActiveModal(null)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Không thể kết thúc tiến trình'
-      setActionError(msg)
+      setActionError(err instanceof Error ? err.message : 'Không thể kết thúc tiến trình')
     } finally {
       setIsProcessing(false)
     }
@@ -82,208 +77,207 @@ export const ProcessesView: React.FC<ProcessesViewProps> = ({ currentUser }) => 
   const formatBytes = (bytes: number) => {
     if (bytes <= 0) return '0 B'
     const units = ['B', 'KiB', 'MiB', 'GiB']
-    const i = Math.floor(Math.log(bytes) / Math.log(1024))
+    const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
     return `${(bytes / Math.pow(1024, i)).toFixed(1)} ${units[i]}`
   }
 
   const filteredProcesses = processes.filter((p) => {
+    const q = searchTerm.toLowerCase()
     const matchesSearch =
-      p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.commandLine.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.pid.toString().includes(searchTerm)
-
+      p.name.toLowerCase().includes(q) ||
+      p.commandLine.toLowerCase().includes(q) ||
+      p.pid.toString().includes(q)
     if (!matchesSearch) return false
     if (categoryFilter !== 'all' && p.category !== categoryFilter) return false
     return true
   })
 
-  const getCategoryBadge = (category: string) => {
-    switch (category) {
-      case 'hscc':
-        return <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">HSCC</span>
-      case 'wavelink':
-        return <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-purple-500/10 text-purple-400 border border-purple-500/20">Wavelink</span>
-      case 'docker':
-        return <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-blue-500/10 text-blue-400 border border-blue-500/20">Docker</span>
-      case 'database':
-        return <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-amber-500/10 text-amber-400 border border-amber-500/20">Database</span>
-      case 'network':
-        return <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-teal-500/10 text-teal-400 border border-teal-500/20">Network</span>
-      case 'web':
-        return <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">Web/Proxy</span>
-      default:
-        return <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-slate-800 text-slate-400">System</span>
-    }
-  }
+  const pageItems = filteredProcesses.slice((currentPage - 1) * pageSize, currentPage * pageSize)
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={transition.fade}
-      className="space-y-6"
-    >
-      {/* Header Banner */}
-      <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center space-x-2">
-            <Cpu className="w-5 h-5 text-indigo-400" />
-            <h2 className="text-lg font-bold text-slate-100">Khám Phá Tiến Trình Hệ Thống (Process Explorer)</h2>
-          </div>
-          <p className="text-xs text-slate-400 mt-1">
-            {canEdit
-              ? 'Quan sát 100% tiến trình chạy trên toàn bộ hệ điều hành. Được phép buộc dừng (kill) tiến trình ngoại trừ PID 1 và HSCC.'
-              : 'Quan sát 100% tiến trình chạy trên toàn bộ hệ điều hành. Chế độ chỉ đọc an toàn tuyệt đối (Không cho phép kill PID tùy ý).'}
-          </p>
-        </div>
+    <div className="space-y-5">
+      <PageHeader
+        title="Tiến trình Hệ thống (Process Explorer)"
+        description={
+          canEdit
+            ? 'Quan sát 100% tiến trình trên hệ điều hành. Có quyền dừng tiến trình ngoại trừ PID 1 và HSCC.'
+            : 'Quan sát 100% tiến trình trên hệ điều hành ở chế độ chỉ đọc an toàn.'
+        }
+        actions={
+          <>
+            <StatusBadge
+              tone={canEdit ? 'blue' : 'green'}
+              icon="shield"
+              label={canEdit ? (isRoot ? 'Root (Cho phép dừng)' : 'Cho phép dừng') : 'Chỉ đọc'}
+            />
+            <button type="button" onClick={loadProcesses} disabled={isLoading} className="np-btn text-xs">
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin motion-reduce:animate-none' : ''}`}
+              />
+              <span>Làm mới</span>
+            </button>
+          </>
+        }
+      />
 
-        <div className="flex items-center space-x-3 text-xs font-mono">
-          {canEdit ? (
-            <span className="px-2.5 py-1 rounded-lg bg-teal-500/10 text-teal-400 border border-teal-500/20 flex items-center gap-1">
-              <ShieldCheck className="w-3.5 h-3.5" /> {isRoot ? 'Quyền Root (Cho phép dừng)' : 'Được cấp quyền dừng'}
-            </span>
-          ) : (
-            <span className="px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1">
-              <ShieldCheck className="w-3.5 h-3.5" /> Read-Only Safe
-            </span>
-          )}
-          <button
-            onClick={loadProcesses}
-            disabled={isLoading}
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors cursor-pointer disabled:opacity-50"
-            title="Làm mới"
-          >
-            <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
-      </div>
-
-      {/* Action Error Alert */}
       {actionError && (
-        <div className="p-4 bg-rose-500/10 border border-rose-500/20 rounded-xl flex items-center space-x-3 text-xs text-rose-400">
-          <AlertCircle className="w-4 h-4 flex-shrink-0" />
-          <span>{actionError}</span>
-        </div>
+        <ErrorBanner
+          title="Không thể dừng tiến trình"
+          message={actionError}
+          onDismiss={() => setActionError(null)}
+        />
       )}
 
-      {/* Filter and Sorter Bar */}
-      <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
-        <div className="relative w-full sm:w-80">
-          <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+      {error && <ErrorBanner title="Lỗi tải tiến trình" message={error} onRetry={loadProcesses} />}
+
+      {/* Search & Sort Toolbar */}
+      <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
+        <div className="relative w-full md:w-80">
+          <Search className="w-4 h-4 text-[var(--muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
-            type="text"
+            type="search"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="Tìm theo tên tiến trình, PID..."
-            className="w-full bg-slate-900/80 border border-slate-800 rounded-xl py-2 pl-9 pr-4 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 font-mono"
+            aria-label="Tìm tiến trình hệ thống"
+            className="np-input pl-9 font-mono text-xs"
           />
         </div>
 
-        <div className="flex items-center space-x-2 w-full sm:w-auto overflow-x-auto pb-1 sm:pb-0">
-          <span className="text-xs text-slate-500 whitespace-nowrap">Sắp xếp theo:</span>
-          <button
-            onClick={() => setSortBy('cpu')}
-            className={`px-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors ${
-              sortBy === 'cpu'
-                ? 'bg-indigo-600 text-white'
-                : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
-            }`}
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="np-proc-cat" className="sr-only">
+            Lọc phân loại tiến trình
+          </label>
+          <select
+            id="np-proc-cat"
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            className="np-select w-auto min-h-9 py-1 text-xs font-semibold"
           >
-            CPU %
-          </button>
-          <button
-            onClick={() => setSortBy('memory')}
-            className={`px-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors ${
-              sortBy === 'memory'
-                ? 'bg-indigo-600 text-white'
-                : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
-            }`}
-          >
-            RAM (RSS)
-          </button>
-          <button
-            onClick={() => setSortBy('pid')}
-            className={`px-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors ${
-              sortBy === 'pid'
-                ? 'bg-indigo-600 text-white'
-                : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
-            }`}
-          >
-            PID
-          </button>
+            <option value="all">Tất cả nhóm</option>
+            <option value="docker">Docker</option>
+            <option value="web">Web / Proxy</option>
+            <option value="database">Database</option>
+            <option value="network">Network</option>
+            <option value="hscc">HSCC</option>
+            <option value="system">System</option>
+          </select>
+
+          <span className="text-xs font-semibold text-[var(--muted)]">Sắp xếp:</span>
+          {(
+            [
+              { id: 'cpu', label: 'CPU %' },
+              { id: 'memory', label: 'RAM (RSS)' },
+              { id: 'pid', label: 'PID' },
+            ] as const
+          ).map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => setSortBy(s.id)}
+              className={`np-btn text-xs ${
+                sortBy === s.id ? 'bg-[var(--ink)] text-[var(--surface)]' : ''
+              }`}
+            >
+              {s.label}
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* Process Table */}
-      <div className="bg-slate-900/70 border border-slate-800 rounded-2xl overflow-hidden shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs font-sans">
-            <thead className="bg-slate-950/60 border-b border-slate-800 text-slate-400 font-mono text-[11px] uppercase tracking-wider">
+      {isLoading && processes.length === 0 ? (
+        <div className="np-card p-10 text-center flex items-center justify-center gap-2 text-xs text-[var(--muted)]">
+          <RefreshCw className="w-4 h-4 animate-spin motion-reduce:animate-none text-[var(--ink)]" />
+          <span>Đang tải danh sách tiến trình hệ thống...</span>
+        </div>
+      ) : filteredProcesses.length === 0 ? (
+        <EmptyState
+          icon={<Cpu className="w-5 h-5" />}
+          title="Không tìm thấy tiến trình phù hợp"
+          description="Thử thay đổi bộ lọc nhóm hoặc từ khóa tìm kiếm."
+          action={
+            (searchTerm || categoryFilter !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchTerm('')
+                  setCategoryFilter('all')
+                }}
+                className="np-btn text-xs"
+              >
+                Xóa bộ lọc
+              </button>
+            )
+          }
+        />
+      ) : (
+        <div className="np-table-wrap np-table-responsive" tabIndex={0} role="region" aria-label="Bảng tiến trình hệ thống">
+          <table className="np-table">
+            <thead>
               <tr>
-                <th className="py-3 px-4">PID</th>
-                <th className="py-3 px-4">Tên tiến trình</th>
-                <th className="py-3 px-4">Phân loại</th>
-                <th className="py-3 px-4">Người dùng</th>
-                <th className="py-3 px-4">CPU (%)</th>
-                <th className="py-3 px-4">RAM (RSS)</th>
-                <th className="py-3 px-4">Lệnh thực thi</th>
-                {canEdit && <th className="py-3 px-4 text-right">Thao tác</th>}
+                <th>PID</th>
+                <th>Tên tiến trình</th>
+                <th>Phân loại</th>
+                <th>Người dùng</th>
+                <th>CPU %</th>
+                <th>RAM (RSS)</th>
+                <th>Lệnh thực thi</th>
+                {canEdit && <th className="text-right">Thao tác</th>}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60 font-mono">
-              {filteredProcesses.slice((currentPage - 1) * pageSize, currentPage * pageSize).map((p) => {
+            <tbody>
+              {pageItems.map((p) => {
                 const isProtectedPid = p.pid === 1 || p.name.includes('hscc')
+                const catMeta = CATEGORY_TONES[p.category] || { label: p.category || 'System', tone: 'neutral' }
                 return (
-                  <tr key={p.pid} className="hover:bg-slate-800/40 transition-colors">
-                    <td className="py-3 px-4 text-indigo-400 font-bold">{p.pid}</td>
-                    <td className="py-3 px-4 text-slate-200 font-medium whitespace-nowrap">{p.name}</td>
-                    <td className="py-3 px-4 whitespace-nowrap">{getCategoryBadge(p.category)}</td>
-                    <td className="py-3 px-4 text-slate-400 whitespace-nowrap">{p.username || 'system'}</td>
-                    <td className="py-3 px-4 text-slate-300">
-                      <span className={p.cpuPercent > 10 ? 'text-amber-400 font-bold' : ''}>
+                  <tr key={p.pid}>
+                    <td data-label="PID" className="font-mono font-bold text-[var(--ink-blue)] tabular-nums">
+                      {p.pid}
+                    </td>
+                    <td data-label="Tiến trình" className="font-mono font-bold text-[var(--ink)] break-all">
+                      {p.name}
+                    </td>
+                    <td data-label="Phân loại">
+                      <StatusBadge tone={catMeta.tone} label={catMeta.label} />
+                    </td>
+                    <td data-label="Người dùng" className="font-mono text-xs text-[var(--muted)]">
+                      {p.username || 'system'}
+                    </td>
+                    <td data-label="CPU %" className="font-mono tabular-nums">
+                      <span className={p.cpuPercent > 10 ? 'font-bold text-[var(--accent)]' : ''}>
                         {p.cpuPercent.toFixed(1)}%
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-slate-300 whitespace-nowrap">{formatBytes(p.memoryBytes)}</td>
-                    <td className="py-3 px-4 text-slate-500 max-w-xs truncate" title={p.commandLine}>
-                      {p.commandLine || p.name}
+                    <td data-label="RAM (RSS)" className="font-mono tabular-nums whitespace-nowrap">
+                      {formatBytes(p.memoryBytes)}
+                    </td>
+                    <td data-label="Lệnh" className="font-mono text-[11px] text-[var(--muted)] max-w-xs break-all">
+                      <span title={p.commandLine}>{p.commandLine || p.name}</span>
                     </td>
                     {canEdit && (
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <td data-label="Thao tác" className="text-right">
                         {isProtectedPid ? (
-                          <span className="text-[10px] text-slate-500 italic px-2 py-0.5 rounded bg-slate-950/60 border border-slate-800 flex items-center gap-1 inline-flex">
-                            <Lock className="w-2.5 h-2.5" /> Khóa
-                          </span>
+                          <StatusBadge tone="neutral" icon="lock" label="Khóa" />
                         ) : (
-                          <motion.button
-                            whileTap={{ scale: 0.95 }}
-                            transition={spring.press}
+                          <button
+                            type="button"
                             onClick={() => setActiveModal(p)}
-                            className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer"
+                            aria-label={`Dừng tiến trình PID ${p.pid} (${p.name})`}
                             title={`Dừng tiến trình PID ${p.pid}`}
+                            className="np-btn px-2.5 min-h-9 text-xs hover:bg-[var(--pink)]"
                           >
-                            <Square className="w-3.5 h-3.5" />
-                          </motion.button>
+                            <Square className="w-3.5 h-3.5 text-[var(--accent)]" />
+                            <span className="sm:hidden">Kill</span>
+                          </button>
                         )}
                       </td>
                     )}
                   </tr>
                 )
               })}
-
-              {!isLoading && filteredProcesses.length === 0 && (
-                <tr>
-                  <td colSpan={canEdit ? 8 : 7} className="py-12 text-center text-slate-500 text-xs">
-                    Không tìm thấy tiến trình nào phù hợp.
-                  </td>
-                </tr>
-              )}
             </tbody>
           </table>
-        </div>
 
-        {/* Pagination (12 items per page) */}
-        {filteredProcesses.length > 0 && (
           <Pagination
             currentPage={currentPage}
             totalItems={filteredProcesses.length}
@@ -291,14 +285,13 @@ export const ProcessesView: React.FC<ProcessesViewProps> = ({ currentUser }) => 
             onPageChange={setCurrentPage}
             itemName="tiến trình"
           />
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* Kill Process Confirmation Modal */}
       {activeModal && (
         <ConfirmModal
           isOpen={true}
-          title={`XÁC NHẬN DỪNG TIẾN TRÌNH (KILL PID ${activeModal.pid})`}
+          title={`Xác nhận dừng tiến trình (PID ${activeModal.pid})`}
           targetName={`${activeModal.name} (PID: ${activeModal.pid})`}
           actionType="kill"
           isProcessing={isProcessing}
@@ -309,6 +302,6 @@ export const ProcessesView: React.FC<ProcessesViewProps> = ({ currentUser }) => 
           }}
         />
       )}
-    </motion.div>
+    </div>
   )
 }

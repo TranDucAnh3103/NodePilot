@@ -1,11 +1,12 @@
-import { useState, useEffect, useRef } from 'react'
-import { motion, AnimatePresence } from 'motion/react'
+import { useState, useEffect, useRef, useCallback } from 'react'
+import { AnimateUIProvider } from '@animate-ui/react/provider'
+import { motion, AnimatePresence, MotionConfig, useReducedMotion } from 'motion/react'
 import { AlertTriangle, X } from 'lucide-react'
-import { User, HostSnapshot, UpdateCheckResult, Alert } from './types'
-import { getMe, refreshToken, logout, checkUpdate, getAlerts } from './lib/api'
+import { User, HostSnapshot, UpdateCheckResult, Alert, LiveTelemetrySample, TailscaleInfo } from './types'
+import { getMe, refreshToken, logout, checkUpdate, getAlerts, getHistory, getTailscaleInfo } from './lib/api'
 import { MetricsWebSocketClient } from './lib/ws'
 import { Navbar } from './components/Navbar'
-import { Sidebar } from './components/Sidebar'
+import { Sidebar, getTabLabel } from './components/Sidebar'
 import { StaleBanner } from './components/StaleBanner'
 import { UpdateModal } from './components/UpdateModal'
 import { LoginView } from './views/LoginView'
@@ -20,32 +21,106 @@ import { SettingsView } from './views/SettingsView'
 import { TerminalView } from './views/TerminalView'
 import { FirewallView } from './views/FirewallView'
 import { NginxView } from './views/NginxView'
-import { transition } from './lib/motion'
+import {
+  ReducedMotionConfig,
+  shift,
+  transition,
+  useShouldReduceMotion,
+  useTempoTransition,
+} from './lib/motion'
+import { AnimatedBanner } from './components/ui/MotionPrimitives'
 import { isUserRoot, canUserViewTab } from './lib/permissions'
+
+const MAX_LIVE_SAMPLES = 120
+
+const SHORTCUT_CHORD_MAP: Record<string, string> = {
+  o: 'overview',
+  d: 'docker',
+  s: 'services',
+  p: 'processes',
+  f: 'files',
+  t: 'terminal',
+  u: 'firewall',
+  n: 'nginx',
+  k: 'tasks',
+  a: 'audit',
+  c: 'settings',
+}
+
+function toLiveSample(snap: HostSnapshot): LiveTelemetrySample {
+  const time = new Date(snap.capturedAt).toLocaleTimeString('vi-VN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  })
+  const primaryDisk = snap.disks?.[0]
+  const networks = snap.networks || []
+  const rxBytesPerSec = networks.reduce((acc, n) => acc + (n.rxBytesPerSec || 0), 0)
+  const txBytesPerSec = networks.reduce((acc, n) => acc + (n.txBytesPerSec || 0), 0)
+
+  return {
+    time,
+    ts: snap.capturedAt,
+    cpuPercent: snap.cpu?.usagePercent ?? 0,
+    perCoreUsage: snap.cpu?.perCoreUsage,
+    memUsedBytes: snap.memory?.usedBytes || 0,
+    memCachedBytes: snap.memory?.cachedBytes || 0,
+    memBuffersBytes: snap.memory?.buffersBytes || 0,
+    memTotalBytes: snap.memory?.totalBytes || 0,
+    memUsedPercent: snap.memory?.usedPercent || 0,
+    swapUsedBytes: snap.memory?.swapUsedBytes || 0,
+    diskUsedBytes: primaryDisk?.usedBytes || 0,
+    diskTotalBytes: primaryDisk?.totalBytes || 0,
+    diskUsedPercent: primaryDisk?.usedPercent || 0,
+    rxBytesPerSec,
+    txBytesPerSec,
+    load1: snap.cpu?.load1 ?? 0,
+    load5: snap.cpu?.load5 ?? 0,
+    load15: snap.cpu?.load15 ?? 0,
+    tempCelsius: snap.temperature?.supported ? snap.temperature.celsius : null,
+  }
+}
+
+const ViewStage: React.FC<{ tabKey: string; children: React.ReactNode }> = ({ tabKey, children }) => {
+  const nativeReduce = useReducedMotion()
+  const reduce = useShouldReduceMotion() || Boolean(nativeReduce)
+  const enterTransition = useTempoTransition(transition.panelIn)
+  const exitTransition = useTempoTransition(transition.panelOut)
+  const enterOffset = reduce ? 0 : Math.round(shift.tabs / 2)
+
+  return (
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.div
+        key={tabKey}
+        initial={{ opacity: 0, transform: `translateY(${enterOffset}px)` }}
+        animate={{ opacity: 1, transform: 'translateY(0px)', transition: enterTransition }}
+        exit={{ opacity: 0, transform: `translateY(${-enterOffset}px)`, transition: exitTransition }}
+      >
+        {children}
+      </motion.div>
+    </AnimatePresence>
+  )
+}
 
 export function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null)
   const [isInitializing, setIsInitializing] = useState(true)
   const [currentTab, setCurrentTab] = useState('overview')
   const [snapshot, setSnapshot] = useState<HostSnapshot | null>(null)
+  const [tailscale, setTailscale] = useState<TailscaleInfo | null>(null)
   const [isStale, setIsStale] = useState(false)
 
-  // Real-time active alerts banner
   const [activeAlerts, setActiveAlerts] = useState<Alert[]>([])
-
-  // Update management state
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false)
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null)
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false)
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
-
-  // In-memory histories for ECharts (up to 60 points)
-  const [cpuHistory, setCpuHistory] = useState<Array<{ time: string; value: number }>>([])
-  const [netHistory, setNetHistory] = useState<Array<{ time: string; rxKB: number; txKB: number }>>([])
+  const [liveHistory, setLiveHistory] = useState<LiveTelemetrySample[]>([])
 
   const wsClientRef = useRef<MetricsWebSocketClient | null>(null)
+  const chordArmedRef = useRef(false)
+  const chordTimerRef = useRef<number | null>(null)
 
-  // 1. Initial auth check
   useEffect(() => {
     const initAuth = async () => {
       try {
@@ -53,7 +128,6 @@ export function App() {
         const user = await getMe()
         setCurrentUser(user)
       } catch {
-        // Not authenticated yet
         setCurrentUser(null)
       } finally {
         setIsInitializing(false)
@@ -62,7 +136,6 @@ export function App() {
     initAuth()
   }, [])
 
-  // 2. Initial update check & active alerts when authenticated
   const handleCheckUpdate = async () => {
     setIsCheckingUpdate(true)
     try {
@@ -76,15 +149,26 @@ export function App() {
   }
 
   useEffect(() => {
-    if (currentUser) {
-      handleCheckUpdate()
-      getAlerts()
-        .then((res) => setActiveAlerts(res.active || []))
-        .catch(() => {})
-    }
+    if (!currentUser) return
+
+    handleCheckUpdate()
+    getAlerts()
+      .then((res) => setActiveAlerts(res.active || []))
+      .catch(() => {})
+    getTailscaleInfo()
+      .then((ts) => setTailscale(ts))
+      .catch(() => {})
+    getHistory()
+      .then((snaps) => {
+        if (snaps && snaps.length > 0) {
+          const seeded = snaps.slice(-MAX_LIVE_SAMPLES).map(toLiveSample)
+          setLiveHistory(seeded)
+          setSnapshot((prev) => prev || snaps[snaps.length - 1])
+        }
+      })
+      .catch(() => {})
   }, [currentUser])
 
-  // 3. Setup WebSocket when user is logged in with hibernation & alerts
   useEffect(() => {
     if (!currentUser) {
       if (wsClientRef.current) {
@@ -96,41 +180,14 @@ export function App() {
 
     const onSnapshot = (snap: HostSnapshot) => {
       setSnapshot(snap)
-
-      const timeLabel = new Date(snap.capturedAt).toLocaleTimeString('vi-VN', {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      })
-
-      // Update CPU history (max 60 points)
-      const cpuVal = (snap.cpu && snap.cpu.usagePercent !== null) ? snap.cpu.usagePercent : 0
-      setCpuHistory((prev) => {
-        const next = [...prev, { time: timeLabel, value: cpuVal }]
-        return next.length > 60 ? next.slice(next.length - 60) : next
-      })
-
-      // Update Network history (sum of all rx/tx in KB/s)
-      const networks = snap.networks || []
-      const totalRxBytes = networks.reduce((acc, n) => acc + (n.rxBytesPerSec || 0), 0)
-      const totalTxBytes = networks.reduce((acc, n) => acc + (n.txBytesPerSec || 0), 0)
-
-      setNetHistory((prev) => {
-        const next = [
-          ...prev,
-          {
-            time: timeLabel,
-            rxKB: Math.round(totalRxBytes / 1024),
-            txKB: Math.round(totalTxBytes / 1024),
-          },
-        ]
-        return next.length > 60 ? next.slice(next.length - 60) : next
+      const sample = toLiveSample(snap)
+      setLiveHistory((prev) => {
+        const next = [...prev, sample]
+        return next.length > MAX_LIVE_SAMPLES ? next.slice(next.length - MAX_LIVE_SAMPLES) : next
       })
     }
 
-    const onStale = (stale: boolean) => {
-      setIsStale(stale)
-    }
+    const onStale = (stale: boolean) => setIsStale(stale)
 
     const onAlert = (alert: Alert) => {
       setActiveAlerts((prev) => {
@@ -149,34 +206,38 @@ export function App() {
   }, [currentUser])
 
   const handleLogout = async () => {
-    await logout()
+    const res = await logout()
     setCurrentUser(null)
     setSnapshot(null)
-    setCpuHistory([])
-    setNetHistory([])
+    setTailscale(null)
+    setLiveHistory([])
     setActiveAlerts([])
+    if (res?.cfLogoutUrl) {
+      window.location.href = res.cfLogoutUrl
+    }
   }
 
-  // Guard navigation against unauthorized tab access
-  const handleTabChange = (tab: string) => {
-    if (tab === 'settings' && !isUserRoot(currentUser)) {
-      setCurrentTab('overview')
-      return
-    }
-    if ((tab === 'terminal' || tab === 'firewall' || tab === 'nginx') && !isUserRoot(currentUser)) {
+  const handleTabChange = useCallback(
+    (tab: string) => {
+      if (tab === 'settings' && !isUserRoot(currentUser)) {
+        setCurrentTab('overview')
+        return
+      }
+      if ((tab === 'terminal' || tab === 'firewall' || tab === 'nginx') && !isUserRoot(currentUser)) {
+        if (!canUserViewTab(currentUser, tab)) {
+          setCurrentTab('overview')
+          return
+        }
+      }
       if (!canUserViewTab(currentUser, tab)) {
         setCurrentTab('overview')
         return
       }
-    }
-    if (!canUserViewTab(currentUser, tab)) {
-      setCurrentTab('overview')
-      return
-    }
-    setCurrentTab(tab)
-  }
+      setCurrentTab(tab)
+    },
+    [currentUser],
+  )
 
-  // Auto-redirect if tab is changed or restricted while user is not root
   useEffect(() => {
     if (currentUser && !isUserRoot(currentUser)) {
       if (currentTab === 'settings' || !canUserViewTab(currentUser, currentTab)) {
@@ -185,121 +246,187 @@ export function App() {
     }
   }, [currentUser, currentTab])
 
+  // Power-user keyboard navigation: `g` + <key> switches views, `/` focuses active search input
+  useEffect(() => {
+    if (!currentUser) return
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+
+      const target = e.target as HTMLElement | null
+      const tag = target?.tagName?.toLowerCase()
+      const isTyping =
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        Boolean(target?.isContentEditable) ||
+        Boolean(target?.closest('.xterm'))
+      if (isTyping) return
+
+      if (e.key === '/') {
+        const searchEl = document.querySelector('main input[type="search"]') as HTMLInputElement | null
+        if (searchEl) {
+          e.preventDefault()
+          searchEl.focus()
+        }
+        return
+      }
+
+      const keyLower = e.key.toLowerCase()
+      if (chordArmedRef.current) {
+        chordArmedRef.current = false
+        if (chordTimerRef.current) window.clearTimeout(chordTimerRef.current)
+        const targetTab = SHORTCUT_CHORD_MAP[keyLower]
+        if (targetTab) {
+          e.preventDefault()
+          handleTabChange(targetTab)
+        }
+        return
+      }
+
+      if (keyLower === 'g') {
+        chordArmedRef.current = true
+        if (chordTimerRef.current) window.clearTimeout(chordTimerRef.current)
+        chordTimerRef.current = window.setTimeout(() => {
+          chordArmedRef.current = false
+        }, 900)
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      if (chordTimerRef.current) window.clearTimeout(chordTimerRef.current)
+    }
+  }, [currentUser, handleTabChange])
+
   if (isInitializing) {
     return (
-      <div className="min-h-screen bg-slate-950 flex items-center justify-center text-slate-400 text-sm">
-        <div className="w-8 h-8 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin"></div>
+      <div className="min-h-dvh bg-[var(--paper)] flex items-center justify-center text-[var(--ink)] text-sm p-6">
+        <div className="np-card px-6 py-4 flex items-center gap-3">
+          <div className="w-5 h-5 border-2 border-[var(--ink)] border-t-transparent rounded-full animate-spin motion-reduce:animate-none" />
+          <span className="font-semibold">Đang khôi phục phiên làm việc...</span>
+        </div>
       </div>
     )
   }
 
-  if (!currentUser) {
-    return <LoginView onLoginSuccess={(user) => setCurrentUser(user)} />
-  }
-
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col font-sans text-slate-100 antialiased selection:bg-indigo-500 selection:text-white">
-      <Navbar
-        user={currentUser}
-        hostname={snapshot?.host.hostname || 'homeserver'}
-        isStale={isStale}
-        hasUpdate={updateInfo?.hasUpdate}
-        isCheckingUpdate={isCheckingUpdate}
-        isMobileMenuOpen={isMobileMenuOpen}
-        onToggleMobileMenu={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-        onOpenUpdateModal={() => {
-          setIsUpdateModalOpen(true)
-          if (!updateInfo) handleCheckUpdate()
-        }}
-        onLogout={handleLogout}
-      />
+    <MotionConfig reducedMotion="user">
+      <AnimateUIProvider tempo={0.95} reducedMotion="user">
+        <ReducedMotionConfig>
+        {!currentUser ? (
+          <LoginView onLoginSuccess={(user) => setCurrentUser(user)} />
+        ) : (
+          <div className="min-h-dvh bg-[var(--paper)] flex flex-col font-sans text-[var(--ink)] antialiased">
+            <a href="#main-content" className="skip-link">
+              Chuyển đến nội dung chính
+            </a>
 
-      {/* Active System Alerts Banner */}
-      {(activeAlerts || []).length > 0 && activeAlerts[0] && (
-        <div className="bg-amber-500/10 border-b border-amber-500/20 px-4 sm:px-6 py-2.5 flex items-center justify-between text-xs text-amber-300">
-          <div className="flex items-center space-x-2.5 overflow-x-auto">
-            <AlertTriangle className="w-4 h-4 flex-shrink-0 text-amber-400" />
-            <span className="font-bold">Cảnh báo tài nguyên:</span>
-            <span>{activeAlerts[0].title} — {activeAlerts[0].message}</span>
-            {activeAlerts.length > 1 && (
-              <span className="text-[10px] bg-amber-500/20 px-2 py-0.5 rounded-full font-mono">
-                +{activeAlerts.length - 1} cảnh báo khác
-              </span>
-            )}
+            <Navbar
+              user={currentUser}
+              hostname={snapshot?.host?.hostname || 'homeserver'}
+              currentTabLabel={getTabLabel(currentTab)}
+              isStale={isStale}
+              hasUpdate={updateInfo?.hasUpdate}
+              isCheckingUpdate={isCheckingUpdate}
+              isMobileMenuOpen={isMobileMenuOpen}
+              onToggleMobileMenu={() => setIsMobileMenuOpen((prev) => !prev)}
+              onOpenUpdateModal={() => {
+                setIsUpdateModalOpen(true)
+                if (!updateInfo) handleCheckUpdate()
+              }}
+              onLogout={handleLogout}
+            />
+
+            <AnimatedBanner
+              isVisible={(activeAlerts || []).length > 0 && Boolean(activeAlerts[0])}
+              bannerKey={activeAlerts[0]?.key || 'alert-banner'}
+            >
+              {activeAlerts[0] && (
+                <div
+                  role="status"
+                  className="bg-[var(--yellow)] border-b-2 border-[var(--ink)] px-4 sm:px-6 py-2 flex items-center justify-between gap-3 text-xs text-[var(--ink)]"
+                >
+                  <div className="flex items-center gap-2 min-w-0 overflow-x-auto">
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-[var(--accent)]" />
+                    <span className="font-extrabold shrink-0">Cảnh báo tài nguyên:</span>
+                    <span className="truncate">
+                      {activeAlerts[0].title} — {activeAlerts[0].message}
+                    </span>
+                    {activeAlerts.length > 1 && (
+                      <span className="px-2 py-0.5 rounded-full border border-[var(--ink)] bg-[var(--surface)] font-mono text-[10px] font-bold shrink-0">
+                        +{activeAlerts.length - 1} cảnh báo khác
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveAlerts([])}
+                    aria-label="Ẩn thông báo cảnh báo"
+                    className="w-9 h-9 rounded-lg border border-[var(--ink)] bg-[var(--surface)] text-[var(--ink)] flex items-center justify-center cursor-pointer hover:bg-[var(--paper-deep)] shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+            </AnimatedBanner>
+
+            <StaleBanner isStale={isStale} />
+
+            <div className="flex-1 flex min-w-0">
+              <Sidebar
+                currentTab={currentTab}
+                onTabChange={handleTabChange}
+                currentUser={currentUser}
+                snapshot={snapshot}
+                tailscale={tailscale}
+                isMobileOpen={isMobileMenuOpen}
+                onCloseMobile={() => setIsMobileMenuOpen(false)}
+              />
+
+              <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 p-3 sm:p-5 lg:p-6">
+                <div className="max-w-[1440px] mx-auto">
+                  <ViewStage tabKey={currentTab}>
+                    {(currentTab === 'overview' || currentTab === 'system') && (
+                      <OverviewView
+                        snapshot={snapshot}
+                        liveHistory={liveHistory}
+                        tailscale={tailscale}
+                        isStale={isStale}
+                        currentUser={currentUser}
+                        onNavigate={handleTabChange}
+                      />
+                    )}
+                    {currentTab === 'terminal' && <TerminalView currentUser={currentUser} />}
+                    {currentTab === 'firewall' && <FirewallView currentUser={currentUser} />}
+                    {currentTab === 'nginx' && <NginxView currentUser={currentUser} />}
+                    {currentTab === 'docker' && <WorkloadsView currentUser={currentUser} />}
+                    {currentTab === 'services' && <ServicesView currentUser={currentUser} />}
+                    {currentTab === 'processes' && <ProcessesView currentUser={currentUser} />}
+                    {currentTab === 'tasks' && <TasksView currentUser={currentUser} />}
+                    {currentTab === 'files' && <FilesView currentUser={currentUser} />}
+                    {currentTab === 'audit' && <AuditView />}
+                    {currentTab === 'settings' && isUserRoot(currentUser) && (
+                      <SettingsView currentUser={currentUser} />
+                    )}
+                  </ViewStage>
+                </div>
+              </main>
+            </div>
+
+            <UpdateModal
+              isOpen={isUpdateModalOpen}
+              updateInfo={updateInfo}
+              isChecking={isCheckingUpdate}
+              onClose={() => setIsUpdateModalOpen(false)}
+              onCheckAgain={handleCheckUpdate}
+            />
           </div>
-          <button
-            onClick={() => setActiveAlerts([])}
-            className="p-1 text-amber-400 hover:text-amber-200 cursor-pointer"
-            title="Ẩn thông báo"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
-      <StaleBanner isStale={isStale} />
-
-      <div className="flex-1 flex overflow-hidden">
-        <Sidebar
-          currentTab={currentTab}
-          onTabChange={handleTabChange}
-          currentUser={currentUser}
-          isMobileOpen={isMobileMenuOpen}
-          onCloseMobile={() => setIsMobileMenuOpen(false)}
-        />
-
-        <main className="flex-1 overflow-y-auto p-3 sm:p-5 md:p-8">
-          <div className="max-w-7xl mx-auto">
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={currentTab}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={transition.fade}
-              >
-                {currentTab === 'overview' && (
-                  <OverviewView
-                    snapshot={snapshot}
-                    cpuHistory={cpuHistory}
-                    netHistory={netHistory}
-                    currentUser={currentUser}
-                    onNavigate={handleTabChange}
-                  />
-                )}
-                {currentTab === 'system' && (
-                  <OverviewView
-                    snapshot={snapshot}
-                    cpuHistory={cpuHistory}
-                    netHistory={netHistory}
-                    currentUser={currentUser}
-                    onNavigate={handleTabChange}
-                  />
-                )}
-                {currentTab === 'terminal' && <TerminalView currentUser={currentUser} />}
-                {currentTab === 'firewall' && <FirewallView currentUser={currentUser} />}
-                {currentTab === 'nginx' && <NginxView currentUser={currentUser} />}
-                {currentTab === 'docker' && <WorkloadsView currentUser={currentUser} />}
-                {currentTab === 'services' && <ServicesView currentUser={currentUser} />}
-                {currentTab === 'processes' && <ProcessesView currentUser={currentUser} />}
-                {currentTab === 'tasks' && <TasksView currentUser={currentUser} />}
-                {currentTab === 'files' && <FilesView currentUser={currentUser} />}
-                {currentTab === 'audit' && <AuditView />}
-                {currentTab === 'settings' && isUserRoot(currentUser) && <SettingsView currentUser={currentUser} />}
-              </motion.div>
-            </AnimatePresence>
-          </div>
-        </main>
-      </div>
-
-      {/* Zero-Command Update Modal */}
-      <UpdateModal
-        isOpen={isUpdateModalOpen}
-        updateInfo={updateInfo}
-        isChecking={isCheckingUpdate}
-        onClose={() => setIsUpdateModalOpen(false)}
-        onCheckAgain={handleCheckUpdate}
-      />
-    </div>
+        )}
+        </ReducedMotionConfig>
+      </AnimateUIProvider>
+    </MotionConfig>
   )
 }

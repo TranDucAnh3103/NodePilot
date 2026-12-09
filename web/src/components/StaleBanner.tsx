@@ -1,25 +1,29 @@
 import React from 'react'
 import { AlertTriangle, RefreshCw } from 'lucide-react'
+import { AnimatedBanner } from './ui/MotionPrimitives'
 
 interface StaleBannerProps {
   isStale: boolean
 }
 
 export const StaleBanner: React.FC<StaleBannerProps> = ({ isStale }) => {
-  if (!isStale) return null
-
   return (
-    <div className="bg-amber-500/10 border-b border-amber-500/20 px-4 py-2.5 flex items-center justify-between text-amber-300 text-xs animate-pulse">
-      <div className="flex items-center space-x-2">
-        <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-        <span>
-          <strong>Mất kết nối máy chủ:</strong> Đang hiển thị dữ liệu lưu đệm gần nhất. Hệ thống đang tự động kết nối lại qua WebSocket...
-        </span>
+    <AnimatedBanner isVisible={isStale} bannerKey="stale-ws-banner">
+      <div
+        role="status"
+        className="bg-[var(--yellow)] border-b-2 border-[var(--ink)] px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[var(--ink)] text-xs"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <AlertTriangle className="w-4 h-4 shrink-0 text-[var(--accent-dark)]" />
+          <span>
+            <strong>Mất kết nối máy chủ:</strong> Đang hiển thị dữ liệu lưu đệm gần nhất. Hệ thống đang tự động kết nối lại qua WebSocket.
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold shrink-0">
+          <RefreshCw className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none" />
+          <span>Đang thử lại</span>
+        </div>
       </div>
-      <div className="flex items-center space-x-1.5 text-amber-400">
-        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-        <span className="font-mono text-[11px]">Đang thử lại</span>
-      </div>
-    </div>
+    </AnimatedBanner>
   )
 }

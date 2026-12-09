@@ -10,21 +10,28 @@ import (
 	"hscc/internal/modules/auth/domain"
 	"hscc/internal/platform/config"
 	"hscc/internal/platform/logging"
+	"hscc/internal/platform/security"
 )
 
 const RefreshCookieName = "hscc_refresh_token"
 
 type AuthHandler struct {
-	authSvc *app.AuthService
-	otpSvc  *app.OTPService
-	cfg     *config.Config
+	authSvc    *app.AuthService
+	otpSvc     *app.OTPService
+	cfg        *config.Config
+	cfVerifier *security.CFAccessVerifier
 }
 
 func NewAuthHandler(authSvc *app.AuthService, cfg *config.Config) *AuthHandler {
+	var cfVerifier *security.CFAccessVerifier
+	if cfg != nil {
+		cfVerifier = security.NewCFAccessVerifier(cfg.CFAccessTeamDomain, cfg.CFAccessAUD, cfg.CFAccessAllowedEmails)
+	}
 	return &AuthHandler{
-		authSvc: authSvc,
-		otpSvc:  app.NewOTPService(authSvc),
-		cfg:     cfg,
+		authSvc:    authSvc,
+		otpSvc:     app.NewOTPService(authSvc),
+		cfg:        cfg,
+		cfVerifier: cfVerifier,
 	}
 }
 
@@ -148,6 +155,31 @@ func (h *AuthHandler) Login(c fiber.Ctx) error {
 }
 
 func (h *AuthHandler) Refresh(c fiber.Ctx) error {
+	// Zero-Trust Cloudflare Access SSO: if request arrives with a cryptographically valid
+	// Cloudflare Access JWT, issue a short-lived access token directly with no second login screen.
+	if h.cfVerifier != nil {
+		if email, ok := h.cfVerifier.VerifyHeaderOrCookie(c.Get("Cf-Access-Jwt-Assertion"), c.Cookies("CF_Authorization")); ok {
+			accessToken, user, err := h.authSvc.IssueCloudflareAccessToken(c.Context())
+			if err == nil && user != nil {
+				return c.Status(fiber.StatusOK).JSON(fiber.Map{
+					"data": fiber.Map{
+						"accessToken":  accessToken,
+						"authProvider": "cloudflare_access",
+						"cfEmail":      email,
+						"user": fiber.Map{
+							"id":          user.ID,
+							"username":    user.Username,
+							"role":        user.Role,
+							"permissions": user.Permissions,
+						},
+					},
+					"meta":  fiber.Map{"requestId": getReqID(c)},
+					"error": nil,
+				})
+			}
+		}
+	}
+
 	refreshToken := c.Cookies(RefreshCookieName)
 	if refreshToken == "" {
 		// Fallback check authorization or JSON body
@@ -213,8 +245,15 @@ func (h *AuthHandler) Logout(c fiber.Ctx) error {
 	// Clear cookie
 	c.ClearCookie(RefreshCookieName)
 
+	data := fiber.Map{"success": true}
+	if h.cfVerifier != nil {
+		if _, ok := h.cfVerifier.VerifyHeaderOrCookie(c.Get("Cf-Access-Jwt-Assertion"), c.Cookies("CF_Authorization")); ok {
+			data["cfLogoutUrl"] = "/cdn-cgi/access/logout"
+		}
+	}
+
 	return c.Status(fiber.StatusOK).JSON(fiber.Map{
-		"data":  fiber.Map{"success": true},
+		"data":  data,
 		"meta":  fiber.Map{"requestId": getReqID(c)},
 		"error": nil,
 	})

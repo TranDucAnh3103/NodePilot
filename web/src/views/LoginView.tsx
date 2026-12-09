@@ -1,7 +1,6 @@
-import React, { useState, useEffect } from 'react'
-import { motion, AnimatePresence } from 'motion/react'
+import React, { useState, useEffect, useId } from 'react'
+import { motion } from 'motion/react'
 import {
-  Server,
   Lock,
   User,
   AlertCircle,
@@ -15,7 +14,13 @@ import {
 } from 'lucide-react'
 import { login, sendOTP, verifyOTP } from '../lib/api'
 import { User as UserType } from '../types'
-import { spring, transition } from '../lib/motion'
+import {
+  shift,
+  transition,
+  useShouldReduceMotion,
+  useTempoTransition,
+} from '../lib/motion'
+import { AnimatedBanner, SlidingPill } from '../components/ui/MotionPrimitives'
 
 interface LoginViewProps {
   onLoginSuccess: (user: UserType) => void
@@ -26,22 +31,27 @@ type AuthMode = 'password' | 'otp'
 export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
   const [authMode, setAuthMode] = useState<AuthMode>('password')
 
-  // Password Login state
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
 
-  // Gmail OTP Login state
   const [email, setEmail] = useState('')
   const [otpCode, setOtpCode] = useState('')
   const [isOtpSent, setIsOtpSent] = useState(false)
   const [countdown, setCountdown] = useState(0)
 
-  // Status & Feedback
   const [isLoading, setIsLoading] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [successMsg, setSuccessMsg] = useState<string | null>(null)
 
-  // Countdown timer for resending OTP
+  const userInputId = useId()
+  const passInputId = useId()
+  const emailInputId = useId()
+  const otpInputId = useId()
+
+  const reduce = useShouldReduceMotion()
+  const revealTransition = useTempoTransition(transition.reveal)
+  const enterOffset = reduce ? 0 : Math.round(shift.tabs / 2)
+
   useEffect(() => {
     if (countdown <= 0) return
     const timer = setInterval(() => {
@@ -50,7 +60,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
     return () => clearInterval(timer)
   }, [countdown])
 
-  // Handle Password Submit
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!username.trim() || !password) return
@@ -63,17 +72,16 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
       const data = await login(username.trim(), password)
       onLoginSuccess(data.user)
     } catch (err: unknown) {
-      if (err instanceof Error) {
-        setErrorMsg(err.message)
-      } else {
-        setErrorMsg('Đăng nhập thất bại. Vui lòng kiểm tra lại tài khoản hoặc mật khẩu.')
-      }
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Đăng nhập thất bại. Vui lòng kiểm tra lại tài khoản hoặc mật khẩu.',
+      )
     } finally {
       setIsLoading(false)
     }
   }
 
-  // Handle Send OTP
   const handleSendOTP = async (e?: React.FormEvent) => {
     if (e) e.preventDefault()
     if (!email.trim() || countdown > 0) return
@@ -88,17 +96,16 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
       setCountdown(60)
       setSuccessMsg(res.message || 'Mã OTP đã được gửi tới email của bạn.')
     } catch (err: unknown) {
-      if (err instanceof Error) {
-        setErrorMsg(err.message)
-      } else {
-        setErrorMsg('Gửi mã OTP thất bại. Email có thể không nằm trong danh sách cho phép.')
-      }
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Gửi mã OTP thất bại. Email có thể không nằm trong danh sách cho phép.',
+      )
     } finally {
       setIsLoading(false)
     }
   }
 
-  // Handle Verify OTP
   const handleVerifyOTP = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!email.trim() || !otpCode.trim()) return
@@ -110,149 +117,154 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
       const data = await verifyOTP(email.trim(), otpCode.trim())
       onLoginSuccess(data.user)
     } catch (err: unknown) {
-      if (err instanceof Error) {
-        setErrorMsg(err.message)
-      } else {
-        setErrorMsg('Mã OTP không chính xác hoặc đã hết hạn.')
-      }
+      setErrorMsg(err instanceof Error ? err.message : 'Mã OTP không chính xác hoặc đã hết hạn.')
     } finally {
       setIsLoading(false)
     }
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col justify-center items-center px-4 relative overflow-hidden select-none">
-      {/* Background ambient lighting */}
-      <div className="absolute w-[500px] h-[500px] bg-indigo-500/10 rounded-full blur-3xl pointer-events-none -top-32 -left-32"></div>
-      <div className="absolute w-[400px] h-[400px] bg-emerald-500/5 rounded-full blur-3xl pointer-events-none -bottom-32 -right-32"></div>
-
+    <div className="min-h-dvh bg-[var(--paper)] flex flex-col justify-center items-center px-4 py-8">
       <motion.div
-        initial={{ opacity: 0, y: 12, scale: 0.98 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={transition.fade}
-        className="w-full max-w-md"
+        initial={{ opacity: 0, transform: `translateY(${enterOffset}px)` }}
+        animate={{ opacity: 1, transform: 'translateY(0px)', transition: revealTransition }}
+        className="w-full max-w-md space-y-6"
       >
-        <div className="text-center mb-8">
-          <div className="inline-flex p-3 rounded-2xl bg-slate-900/90 border border-indigo-500/30 mb-4 shadow-xl shadow-indigo-600/20">
-            <img src="/icon.svg" alt="NodePilot HSCC" className="w-12 h-12 object-contain" />
+        {/* Brand Header */}
+        <div className="text-center space-y-2">
+          <div className="inline-flex w-16 h-16 items-center justify-center">
+            <img src="/icon.svg" alt="NodePilot HSCC" className="w-full h-full object-contain" />
           </div>
-          <h1 className="text-2xl font-bold text-slate-100 tracking-tight">NodePilot HSCC</h1>
-          <p className="text-sm text-slate-400 mt-1">Bảng điều khiển máy chủ cá nhân</p>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-[var(--ink)] tracking-tight">
+            NodePilot HSCC
+          </h1>
+          <p className="text-sm text-[var(--muted)]">Bảng điều khiển máy chủ cá nhân</p>
         </div>
 
-        <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6 shadow-2xl backdrop-blur-xl">
-          {/* Auth Mode Tabs */}
-          <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800 mb-6">
+        {/* Paper & Ink Auth Card */}
+        <div className="np-card p-6 sm:p-7 shadow-[5px_5px_0_var(--ink)] space-y-5">
+          {/* Auth Mode Tabs with SlidingPill */}
+          <div
+            role="tablist"
+            aria-label="Phương thức đăng nhập"
+            className="grid grid-cols-2 p-1 rounded-xl border-[1.5px] border-[var(--ink)] bg-[var(--paper-deep)] gap-1"
+          >
             <button
               type="button"
+              role="tab"
+              aria-selected={authMode === 'password'}
               onClick={() => {
                 setAuthMode('password')
                 setErrorMsg(null)
                 setSuccessMsg(null)
               }}
-              className={`flex-1 flex items-center justify-center space-x-2 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              className={`relative min-h-10 rounded-lg text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors ${
                 authMode === 'password'
-                  ? 'bg-indigo-600 text-white shadow-md'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'text-[var(--surface)]'
+                  : 'text-[var(--ink)] hover:bg-[var(--surface)]/70'
               }`}
             >
-              <KeyRound className="w-3.5 h-3.5" />
-              <span>Mật khẩu</span>
+              {authMode === 'password' && (
+                <SlidingPill layoutId="np-login-auth-tab" className="rounded-lg bg-[var(--ink)]" />
+              )}
+              <KeyRound className="w-3.5 h-3.5 relative z-10" />
+              <span className="relative z-10">Mật khẩu</span>
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={authMode === 'otp'}
               onClick={() => {
                 setAuthMode('otp')
                 setErrorMsg(null)
                 setSuccessMsg(null)
               }}
-              className={`flex-1 flex items-center justify-center space-x-2 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              className={`relative min-h-10 rounded-lg text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors ${
                 authMode === 'otp'
-                  ? 'bg-indigo-600 text-white shadow-md'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'text-[var(--surface)]'
+                  : 'text-[var(--ink)] hover:bg-[var(--surface)]/70'
               }`}
             >
-              <Mail className="w-3.5 h-3.5" />
-              <span>Gmail OTP</span>
+              {authMode === 'otp' && (
+                <SlidingPill layoutId="np-login-auth-tab" className="rounded-lg bg-[var(--ink)]" />
+              )}
+              <Mail className="w-3.5 h-3.5 relative z-10" />
+              <span className="relative z-10">Gmail OTP</span>
             </button>
           </div>
 
-          {/* Feedback messages */}
-          {errorMsg && (
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={spring.pop}
-              className="mb-5 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs flex items-center space-x-2"
-            >
-              <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
-              <span>{errorMsg}</span>
-            </motion.div>
-          )}
+          <AnimatedBanner isVisible={Boolean(errorMsg)} bannerKey="login-err">
+            {errorMsg && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl border-[1.5px] border-[var(--ink)] bg-[var(--pink)] text-[var(--ink)] text-xs flex items-start gap-2"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 text-[var(--accent-dark)] mt-0.5" />
+                <span className="font-semibold">{errorMsg}</span>
+              </div>
+            )}
+          </AnimatedBanner>
 
-          {successMsg && (
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={spring.pop}
-              className="mb-5 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-xs flex items-center space-x-2"
-            >
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
-              <span>{successMsg}</span>
-            </motion.div>
-          )}
+          <AnimatedBanner isVisible={Boolean(successMsg)} bannerKey="login-ok">
+            {successMsg && (
+              <div
+                role="status"
+                className="p-3 rounded-xl border-[1.5px] border-[var(--ink)] bg-[var(--green)] text-[var(--ink)] text-xs flex items-start gap-2"
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--ink-green)] mt-0.5" />
+                <span className="font-semibold">{successMsg}</span>
+              </div>
+            )}
+          </AnimatedBanner>
 
-          {/* Mode 1: Username & Password */}
           {authMode === 'password' && (
             <form onSubmit={handlePasswordSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
+                <label htmlFor={userInputId} className="block text-xs font-bold text-[var(--ink)] mb-1.5">
                   Tài khoản
                 </label>
                 <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500">
-                    <User className="w-4 h-4" />
-                  </div>
+                  <User className="w-4 h-4 text-[var(--muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
+                    id={userInputId}
                     type="text"
                     required
+                    autoComplete="username"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder="Nhập tên tài khoản..."
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2.5 pl-10 pr-4 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-colors font-mono"
+                    className="np-input pl-9 font-mono min-h-11"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
+                <label htmlFor={passInputId} className="block text-xs font-bold text-[var(--ink)] mb-1.5">
                   Mật khẩu
                 </label>
                 <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500">
-                    <Lock className="w-4 h-4" />
-                  </div>
+                  <Lock className="w-4 h-4 text-[var(--muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
+                    id={passInputId}
                     type="password"
                     required
+                    autoComplete="current-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Nhập mật khẩu..."
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2.5 pl-10 pr-4 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-colors font-mono"
+                    className="np-input pl-9 font-mono min-h-11"
                   />
                 </div>
               </div>
 
-              <motion.button
-                whileTap={{ scale: 0.98 }}
-                transition={spring.press}
+              <button
                 type="submit"
                 disabled={isLoading}
-                className="w-full mt-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-medium py-2.5 px-4 rounded-xl text-sm transition-all flex items-center justify-center space-x-2 shadow-lg shadow-indigo-600/25 cursor-pointer disabled:cursor-not-allowed"
+                className="np-btn-primary w-full min-h-11 text-sm"
               >
                 {isLoading ? (
                   <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" />
                     <span>Đang xác thực...</span>
                   </>
                 ) : (
@@ -261,49 +273,46 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                     <ArrowRight className="w-4 h-4" />
                   </>
                 )}
-              </motion.button>
+              </button>
             </form>
           )}
 
-          {/* Mode 2: Gmail OTP */}
           {authMode === 'otp' && (
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
+                <label htmlFor={emailInputId} className="block text-xs font-bold text-[var(--ink)] mb-1.5">
                   Địa chỉ Gmail xác thực
                 </label>
                 <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500">
-                    <Mail className="w-4 h-4" />
-                  </div>
+                  <Mail className="w-4 h-4 text-[var(--muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
+                    id={emailInputId}
                     type="email"
                     required
+                    autoComplete="email"
                     disabled={isOtpSent}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="example@gmail.com"
-                    className="w-full bg-slate-950 border border-slate-800 disabled:opacity-70 rounded-xl py-2.5 pl-10 pr-4 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-colors font-mono"
+                    className="np-input pl-9 font-mono min-h-11 disabled:opacity-65"
                   />
                 </div>
-                <p className="text-[11px] text-slate-500 mt-1 flex items-center gap-1">
-                  <ShieldCheck className="w-3 h-3 text-emerald-400" />
-                  Chỉ email trong danh sách cài đặt (Allowlist) được phép truy cập.
+                <p className="text-[11px] text-[var(--muted)] mt-1.5 flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[var(--ink-green)] shrink-0" />
+                  <span>Chỉ email trong danh sách cho phép (Allowlist) được truy cập.</span>
                 </p>
               </div>
 
               {!isOtpSent ? (
-                <motion.button
-                  whileTap={{ scale: 0.98 }}
-                  transition={spring.press}
+                <button
                   type="button"
                   onClick={() => handleSendOTP()}
                   disabled={isLoading || !email.trim()}
-                  className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-medium py-2.5 px-4 rounded-xl text-sm transition-all flex items-center justify-center space-x-2 shadow-lg shadow-indigo-600/25 cursor-pointer disabled:cursor-not-allowed"
+                  className="np-btn-primary w-full min-h-11 text-sm"
                 >
                   {isLoading ? (
                     <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" />
                       <span>Đang gửi mã...</span>
                     </>
                   ) : (
@@ -312,39 +321,39 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                       <span>Gửi mã OTP xác thực</span>
                     </>
                   )}
-                </motion.button>
+                </button>
               ) : (
                 <form onSubmit={handleVerifyOTP} className="space-y-4">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
+                    <label htmlFor={otpInputId} className="block text-xs font-bold text-[var(--ink)] mb-1.5">
                       Mã xác thực 6 chữ số
                     </label>
-                    <div className="relative">
-                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500">
-                        <KeyRound className="w-4 h-4" />
-                      </div>
-                      <input
-                        type="text"
-                        required
-                        maxLength={6}
-                        autoFocus
-                        value={otpCode}
-                        onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                        placeholder="123456"
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2.5 pl-10 pr-4 text-center text-lg font-mono tracking-widest text-indigo-400 placeholder:text-slate-700 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-colors"
-                      />
-                    </div>
+                    <input
+                      id={otpInputId}
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      required
+                      maxLength={6}
+                      autoFocus
+                      value={otpCode}
+                      onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
+                      placeholder="123456"
+                      className="np-input text-center text-lg font-mono font-bold tracking-[0.35em] min-h-11"
+                    />
                   </div>
 
-                  <div className="flex items-center justify-between text-xs text-slate-400">
+                  <div className="flex items-center justify-between text-xs">
                     <button
                       type="button"
                       disabled={countdown > 0 || isLoading}
                       onClick={() => handleSendOTP()}
-                      className="text-indigo-400 hover:text-indigo-300 disabled:opacity-50 flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                      className="np-btn-ghost text-xs px-2 min-h-9"
                     >
-                      <RefreshCw className={`w-3 h-3 ${isLoading ? 'animate-spin' : ''}`} />
-                      {countdown > 0 ? `Gửi lại sau (${countdown}s)` : 'Gửi lại mã'}
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin motion-reduce:animate-none' : ''}`}
+                      />
+                      <span>{countdown > 0 ? `Gửi lại sau (${countdown}s)` : 'Gửi lại mã'}</span>
                     </button>
                     <button
                       type="button"
@@ -354,22 +363,20 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                         setErrorMsg(null)
                         setSuccessMsg(null)
                       }}
-                      className="text-slate-500 hover:text-slate-300 cursor-pointer"
+                      className="np-btn-ghost text-xs px-2 min-h-9"
                     >
                       Đổi email
                     </button>
                   </div>
 
-                  <motion.button
-                    whileTap={{ scale: 0.98 }}
-                    transition={spring.press}
+                  <button
                     type="submit"
                     disabled={isLoading || otpCode.length !== 6}
-                    className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-medium py-2.5 px-4 rounded-xl text-sm transition-all flex items-center justify-center space-x-2 shadow-lg shadow-indigo-600/25 cursor-pointer disabled:cursor-not-allowed"
+                    className="np-btn-primary w-full min-h-11 text-sm"
                   >
                     {isLoading ? (
                       <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" />
                         <span>Đang kiểm tra...</span>
                       </>
                     ) : (
@@ -378,15 +385,15 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                         <span>Xác nhận & Đăng nhập</span>
                       </>
                     )}
-                  </motion.button>
+                  </button>
                 </form>
               )}
             </div>
           )}
 
-          <div className="mt-6 pt-5 border-t border-slate-800/80 text-center">
-            <p className="text-[11px] text-slate-500">
-              Bảo mật đa tầng bằng Argon2id & Gmail OTP • Phiên làm việc được mã hóa JWT
+          <div className="pt-4 border-t border-dashed border-[var(--border-ink)] text-center">
+            <p className="text-[11px] text-[var(--muted)]">
+              Bảo mật đa tầng bằng Argon2id & Gmail OTP · Phiên làm việc mã hóa JWT
             </p>
           </div>
         </div>

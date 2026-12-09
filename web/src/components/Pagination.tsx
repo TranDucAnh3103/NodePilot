@@ -1,7 +1,5 @@
 import React from 'react'
-import { motion } from 'motion/react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { spring } from '../lib/motion'
 
 interface PaginationProps {
   currentPage: number
@@ -22,8 +20,8 @@ export const Pagination: React.FC<PaginationProps> = ({
 
   if (totalPages <= 1) {
     return (
-      <div className="flex items-center justify-between px-2 py-3 text-xs text-slate-400 border-t border-slate-800/80">
-        <span className="font-mono text-[11px]">
+      <div className="flex items-center justify-between px-3 py-2.5 text-xs text-[var(--muted)] border-t border-[var(--border-grid)] bg-[var(--paper-light)] rounded-b-xl">
+        <span className="font-mono text-[11px] tabular-nums">
           Hiển thị toàn bộ {totalItems} {itemName}
         </span>
       </div>
@@ -33,9 +31,8 @@ export const Pagination: React.FC<PaginationProps> = ({
   const startItem = (currentPage - 1) * pageSize + 1
   const endItem = Math.min(currentPage * pageSize, totalItems)
 
-  // Generate page numbers to display
   const getPages = () => {
-    const pages: (number | string)[] = []
+    const pages: Array<number | string> = []
     const maxVisible = 5
     if (totalPages <= maxVisible) {
       for (let i = 1; i <= totalPages; i++) pages.push(i)
@@ -52,28 +49,27 @@ export const Pagination: React.FC<PaginationProps> = ({
   }
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-3 text-xs text-slate-400 border-t border-slate-800/80 bg-slate-950/40 rounded-b-xl">
-      <div className="font-mono text-[11px] text-slate-400">
-        Đang hiển thị <span className="text-slate-200 font-bold">{startItem} - {endItem}</span> trên tổng số{' '}
-        <span className="text-indigo-400 font-bold">{totalItems}</span> {itemName} (12 mục/trang)
+    <div className="flex flex-wrap items-center justify-between gap-3 px-3 sm:px-4 py-3 text-xs text-[var(--muted)] border-t-[1.5px] border-[var(--ink)] bg-[var(--paper-light)] rounded-b-xl">
+      <div className="font-mono text-[11px] tabular-nums">
+        Đang hiển thị <span className="text-[var(--ink)] font-bold">{startItem} - {endItem}</span> /{' '}
+        <span className="text-[var(--ink)] font-bold">{totalItems}</span> {itemName}
       </div>
 
-      <div className="flex items-center space-x-1">
-        <motion.button
-          whileTap={{ scale: 0.95 }}
-          transition={spring.press}
+      <div className="flex items-center gap-1.5 flex-wrap">
+        <button
+          type="button"
           onClick={() => onPageChange(currentPage - 1)}
           disabled={currentPage <= 1}
-          className="p-1.5 rounded-lg border border-slate-800 bg-slate-900 hover:bg-slate-800 text-slate-300 disabled:opacity-40 disabled:hover:bg-slate-900 cursor-pointer transition-colors"
-          title="Trang trước"
+          aria-label="Trang trước"
+          className="min-w-9 min-h-9 px-2 rounded-lg border-[1.5px] border-[var(--ink)] bg-[var(--surface)] text-[var(--ink)] flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[var(--yellow)]"
         >
-          <ChevronLeft className="w-3.5 h-3.5" />
-        </motion.button>
+          <ChevronLeft className="w-4 h-4" />
+        </button>
 
         {getPages().map((p, idx) => {
           if (p === '...') {
             return (
-              <span key={`dots-${idx}`} className="px-2 text-slate-600 font-mono text-xs">
+              <span key={`dots-${idx}`} className="px-1.5 text-[var(--muted)] font-mono text-xs">
                 ...
               </span>
             )
@@ -81,32 +77,32 @@ export const Pagination: React.FC<PaginationProps> = ({
           const pageNum = p as number
           const isActive = pageNum === currentPage
           return (
-            <motion.button
+            <button
               key={pageNum}
-              whileTap={{ scale: 0.95 }}
-              transition={spring.press}
+              type="button"
               onClick={() => onPageChange(pageNum)}
-              className={`min-w-[28px] h-7 px-2 rounded-lg font-mono text-xs transition-colors cursor-pointer ${
+              aria-label={`Trang ${pageNum}`}
+              aria-current={isActive ? 'page' : undefined}
+              className={`min-w-9 min-h-9 px-2.5 rounded-lg border-[1.5px] border-[var(--ink)] font-mono text-xs font-bold tabular-nums cursor-pointer transition-colors ${
                 isActive
-                  ? 'bg-indigo-600 text-white font-bold shadow-sm shadow-indigo-600/30'
-                  : 'bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-300'
+                  ? 'bg-[var(--ink)] text-[var(--surface)]'
+                  : 'bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--yellow)]'
               }`}
             >
               {pageNum}
-            </motion.button>
+            </button>
           )
         })}
 
-        <motion.button
-          whileTap={{ scale: 0.95 }}
-          transition={spring.press}
+        <button
+          type="button"
           onClick={() => onPageChange(currentPage + 1)}
           disabled={currentPage >= totalPages}
-          className="p-1.5 rounded-lg border border-slate-800 bg-slate-900 hover:bg-slate-800 text-slate-300 disabled:opacity-40 disabled:hover:bg-slate-900 cursor-pointer transition-colors"
-          title="Trang tiếp theo"
+          aria-label="Trang tiếp theo"
+          className="min-w-9 min-h-9 px-2 rounded-lg border-[1.5px] border-[var(--ink)] bg-[var(--surface)] text-[var(--ink)] flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[var(--yellow)]"
         >
-          <ChevronRight className="w-3.5 h-3.5" />
-        </motion.button>
+          <ChevronRight className="w-4 h-4" />
+        </button>
       </div>
     </div>
   )

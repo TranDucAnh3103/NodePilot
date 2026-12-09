@@ -74,6 +74,7 @@ func (s *FileService) GetBookmarks(isRoot bool) []domain.Bookmark {
 // resolvePath validates and normalizes the target path based on user permissions
 func (s *FileService) resolvePath(rawPath string, isRoot bool, allowedPaths []string) (string, error) {
 	rawPath = strings.TrimSpace(rawPath)
+	rawPath = strings.ReplaceAll(rawPath, "\\", "/")
 	if rawPath == "" || rawPath == "." {
 		if isRoot {
 			if runtime.GOOS == "windows" {

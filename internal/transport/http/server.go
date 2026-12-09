@@ -52,6 +52,7 @@ type Server struct {
 	alertsEngine  *alerts.Engine
 	procCollector *systemInfra.ProcessCollector
 	webFS         fs.FS
+	cfVerifier    *security.CFAccessVerifier
 }
 
 func NewServer(
@@ -74,6 +75,11 @@ func NewServer(
 		ServerHeader: "HSCC/1.0",
 	})
 
+	var cfVerifier *security.CFAccessVerifier
+	if cfg != nil {
+		cfVerifier = security.NewCFAccessVerifier(cfg.CFAccessTeamDomain, cfg.CFAccessAUD, cfg.CFAccessAllowedEmails)
+	}
+
 	s := &Server{
 		app:           app,
 		cfg:           cfg,
@@ -89,6 +95,7 @@ func NewServer(
 		alertsEngine:  alertsEngine,
 		procCollector: procCollector,
 		webFS:         webFS,
+		cfVerifier:    cfVerifier,
 	}
 
 	s.setupMiddlewares()
@@ -115,7 +122,7 @@ func (s *Server) setupMiddlewares() {
 	// 3. CORS - Supports Vercel UI frontend & Localhost
 	s.app.Use(cors.New(cors.Config{
 		AllowOrigins:     s.cfg.AllowedOrigins,
-		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Request-ID", "Idempotency-Key"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Request-ID", "Idempotency-Key", "Cf-Access-Jwt-Assertion"},
 		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
 		AllowCredentials: true,
 	}))
@@ -126,6 +133,16 @@ func (s *Server) setupRoutes() {
 	authMiddleware := func(c fiber.Ctx) error {
 		authHeader := c.Get("Authorization")
 		if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
+			if s.cfVerifier != nil && s.authSvc != nil {
+				if _, ok := s.cfVerifier.VerifyHeaderOrCookie(c.Get("Cf-Access-Jwt-Assertion"), c.Cookies("CF_Authorization")); ok {
+					if user, uErr := s.authSvc.GetPrimaryRootUser(c.Context()); uErr == nil && user != nil {
+						c.Locals("userId", user.ID)
+						c.Locals("username", user.Username)
+						c.Locals("role", string(user.Role))
+						return c.Next()
+					}
+				}
+			}
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
 				"data":  nil,
 				"error": fiber.Map{"code": "AUTH_REQUIRED", "message": "Missing or invalid Authorization header"},

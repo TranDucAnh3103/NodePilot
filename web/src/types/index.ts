@@ -330,3 +330,25 @@ export interface MetricSeries {
   stepSeconds: number
   points: Array<{ ts: string; value: number }>
 }
+
+export interface LiveTelemetrySample {
+  time: string
+  ts: string
+  cpuPercent: number
+  perCoreUsage?: number[]
+  memUsedBytes: number
+  memCachedBytes: number
+  memBuffersBytes: number
+  memTotalBytes: number
+  memUsedPercent: number
+  swapUsedBytes: number
+  diskUsedBytes: number
+  diskTotalBytes: number
+  diskUsedPercent: number
+  rxBytesPerSec: number
+  txBytesPerSec: number
+  load1: number
+  load5: number
+  load15: number
+  tempCelsius: number | null
+}
