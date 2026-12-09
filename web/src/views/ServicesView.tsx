@@ -1,25 +1,20 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { motion } from 'motion/react'
 import {
   Activity,
   Search,
   RotateCw,
   Square,
   Play,
-  ShieldCheck,
-  ShieldAlert,
   RefreshCw,
-  AlertCircle,
   Terminal,
-  Lock,
 } from 'lucide-react'
-import { spring, transition } from '../lib/motion'
 import { ConfirmModal } from '../components/ConfirmModal'
 import { LogModal } from '../components/LogModal'
 import { Pagination } from '../components/Pagination'
 import { ServiceUnit, User } from '../types'
 import { getServices, getServiceLogs, executeServiceAction } from '../lib/api'
 import { isUserRoot, canUserEditTab } from '../lib/permissions'
+import { PageHeader, StatusBadge, ErrorBanner, EmptyState } from '../components/ui/Primitives'
 
 interface ServicesViewProps {
   currentUser?: User | null
@@ -39,14 +34,11 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ currentUser }) => {
     setCurrentPage(1)
   }, [searchTerm, categoryFilter])
 
-  // Confirmation modal state
   const [activeModal, setActiveModal] = useState<{
     target: ServiceUnit
     action: 'start' | 'stop' | 'restart'
   } | null>(null)
   const [isProcessing, setIsProcessing] = useState(false)
-
-  // Log modal state
   const [logModalTarget, setLogModalTarget] = useState<ServiceUnit | null>(null)
 
   const fetchServicesList = useCallback(async () => {
@@ -56,8 +48,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ currentUser }) => {
       const data = await getServices()
       setServices(data)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Không thể tải danh sách services'
-      setError(msg)
+      setError(err instanceof Error ? err.message : 'Không thể tải danh sách services')
     } finally {
       setIsLoading(false)
     }
@@ -71,10 +62,9 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ currentUser }) => {
   const canEdit = canUserEditTab(currentUser, 'services')
 
   const filteredServices = services.filter((s) => {
+    const q = searchTerm.toLowerCase()
     const matchesSearch =
-      s.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      s.description.toLowerCase().includes(searchTerm.toLowerCase())
-
+      s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q)
     if (!matchesSearch) return false
     if (categoryFilter !== 'all' && s.category !== categoryFilter) return false
     return true
@@ -96,279 +86,248 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ currentUser }) => {
         activeModal.target.name,
         activeModal.action,
         'Thao tác dịch vụ qua NodePilot HSCC',
-        idempotencyKey
+        idempotencyKey,
       )
       await fetchServicesList()
       setActiveModal(null)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Thao tác service thất bại'
-      setActionError(msg)
+      setActionError(err instanceof Error ? err.message : 'Thao tác service thất bại')
     } finally {
       setIsProcessing(false)
     }
   }
 
+  const activeCount = services.filter((s) => s.activeState === 'active').length
+  const pageItems = filteredServices.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={transition.fade}
-      className="space-y-6"
-    >
-      {/* Header Banner */}
-      <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center space-x-2">
-            <Activity className="w-5 h-5 text-indigo-400" />
-            <h2 className="text-lg font-bold text-slate-100">Dịch vụ Hệ thống (Systemd)</h2>
-          </div>
-          <p className="text-xs text-slate-400 mt-1">
-            Giám sát toàn bộ systemd services. Các dịch vụ lõi quan trọng (SSH, Tailscale, HSCC, Docker) được khóa bảo vệ tuyệt đối.
-          </p>
-        </div>
-
-        <div className="flex items-center space-x-2 text-xs font-mono">
-          <span className="px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-            {services.filter((s) => s.activeState === 'active').length} Hoạt động
-          </span>
-          <span className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300">
-            {services.length} Tổng services
-          </span>
-          <button
-            onClick={fetchServicesList}
-            disabled={isLoading}
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors cursor-pointer disabled:opacity-50"
-            title="Làm mới danh sách"
-          >
-            <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
-      </div>
-
-      {/* Action Error Alert */}
-      {actionError && (
-        <div className="p-4 bg-rose-500/10 border border-rose-500/20 rounded-xl flex items-center space-x-3 text-xs text-rose-400">
-          <AlertCircle className="w-4 h-4 flex-shrink-0" />
-          <span>{actionError}</span>
-        </div>
-      )}
-
-      {/* Search and Category Filter Bar */}
-      <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
-        <div className="relative w-full sm:w-80">
-          <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Tìm theo tên service, mô tả..."
-            className="w-full bg-slate-900/80 border border-slate-800 rounded-xl py-2 pl-9 pr-4 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 font-mono"
-          />
-        </div>
-
-        <div className="flex items-center space-x-2 w-full sm:w-auto overflow-x-auto pb-1 sm:pb-0">
-          <button
-            onClick={() => setCategoryFilter('all')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
-              categoryFilter === 'all'
-                ? 'bg-indigo-600 text-white'
-                : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
-            }`}
-          >
-            Tất cả
-          </button>
-          <button
-            onClick={() => setCategoryFilter('core_protected')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
-              categoryFilter === 'core_protected'
-                ? 'bg-indigo-600 text-white'
-                : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
-            }`}
-          >
-            Lõi bảo vệ (Denylist)
-          </button>
-          <button
-            onClick={() => setCategoryFilter('application')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
-              categoryFilter === 'application'
-                ? 'bg-indigo-600 text-white'
-                : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
-            }`}
-          >
-            Ứng dụng (Applications)
-          </button>
-          <button
-            onClick={() => setCategoryFilter('system')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
-              categoryFilter === 'system'
-                ? 'bg-indigo-600 text-white'
-                : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
-            }`}
-          >
-            Hệ thống
-          </button>
-        </div>
-      </div>
-
-      {/* Loading state */}
-      {isLoading && services.length === 0 && (
-        <div className="text-center py-12 text-slate-400 text-xs bg-slate-900/40 rounded-2xl border border-slate-800 flex items-center justify-center space-x-2">
-          <RefreshCw className="w-4 h-4 animate-spin text-indigo-400" />
-          <span>Đang truy vấn các units systemd trên máy chủ...</span>
-        </div>
-      )}
-
-      {/* Error state */}
-      {error && (
-        <div className="text-center py-8 text-rose-400 text-xs bg-rose-500/10 rounded-2xl border border-rose-500/20 space-y-2">
-          <div>Lỗi tải services: {error}</div>
-          <button
-            onClick={fetchServicesList}
-            className="px-3 py-1 bg-rose-600 text-white rounded-lg hover:bg-rose-500 transition-colors cursor-pointer"
-          >
-            Thử lại
-          </button>
-        </div>
-      )}
-
-      {/* Services List */}
-      <div className="space-y-3">
-        {filteredServices.slice((currentPage - 1) * pageSize, currentPage * pageSize).map((service) => {
-          const isActive = service.activeState === 'active'
-          const isProtected = service.isProtected || service.category === 'core_protected'
-          const canMutate = !isProtected && (isRoot || (canEdit && service.isAllowlisted))
-
-          return (
-            <motion.div
-              key={service.name}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={spring.pop}
-              className="p-4 bg-slate-900/70 border border-slate-800 rounded-2xl hover:border-slate-700/80 transition-all shadow-sm"
+    <div className="space-y-5">
+      <PageHeader
+        title="Dịch vụ Hệ thống (Systemd)"
+        description="Giám sát 100% systemd units. Các dịch vụ lõi (SSH, Tailscale, HSCC, Docker) được khóa bảo vệ."
+        actions={
+          <>
+            <StatusBadge tone="green" icon="ok" label={`${activeCount} Hoạt động`} />
+            <StatusBadge tone="neutral" icon="none" label={`${services.length} Tổng`} />
+            <button
+              type="button"
+              onClick={fetchServicesList}
+              disabled={isLoading}
+              className="np-btn text-xs"
             >
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                {/* Service identity */}
-                <div className="space-y-1">
-                  <div className="flex items-center space-x-2.5">
-                    <span
-                      className={`w-2 h-2 rounded-full ${
-                        isActive ? 'bg-emerald-400 ring-2 ring-emerald-400/20' : 'bg-slate-600'
-                      }`}
-                    />
-                    <h3 className="font-mono font-bold text-sm text-slate-100">{service.name}</h3>
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin motion-reduce:animate-none' : ''}`}
+              />
+              <span>Làm mới</span>
+            </button>
+          </>
+        }
+      />
 
-                    {service.mainPid > 0 && (
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-950 text-slate-400 border border-slate-800">
-                        PID {service.mainPid}
-                      </span>
-                    )}
-
-                    {/* Guardrail Policy Tag */}
-                    {isProtected ? (
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/20 flex items-center gap-1">
-                        <Lock className="w-3 h-3" />
-                        Bảo vệ lõi hệ thống
-                      </span>
-                    ) : canMutate ? (
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-400 border border-teal-500/20 flex items-center gap-1">
-                        <ShieldCheck className="w-3 h-3" />
-                        {isRoot ? 'Được phép điều khiển (Root)' : 'Được cấp quyền điều khiển'}
-                      </span>
-                    ) : (
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700/60">
-                        Chỉ quan sát
-                      </span>
-                    )}
-                  </div>
-
-                  <p className="text-xs text-slate-400">{service.description || 'Không có mô tả chi tiết'}</p>
-
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 pt-0.5 font-mono">
-                    <span>Trạng thái: {service.activeState} ({service.subState})</span>
-                    <span>•</span>
-                    <span>Load: {service.loadState}</span>
-                  </div>
-                </div>
-
-                {/* Actions */}
-                <div className="flex items-center space-x-3 self-end lg:self-center">
-                  {/* Logs button */}
-                  <motion.button
-                    whileTap={{ scale: 0.95 }}
-                    transition={spring.press}
-                    onClick={() => setLogModalTarget(service)}
-                    className="p-2 text-slate-300 hover:text-indigo-400 hover:bg-indigo-500/10 rounded-lg transition-colors cursor-pointer"
-                    title="Xem journald logs của service"
-                  >
-                    <Terminal className="w-4 h-4" />
-                  </motion.button>
-
-                  {/* Mutate Controls */}
-                  {canMutate ? (
-                    <div className="flex items-center space-x-1.5">
-                      {isActive ? (
-                        <>
-                          <motion.button
-                            whileTap={{ scale: 0.95 }}
-                            transition={spring.press}
-                            onClick={() => handleActionClick(service, 'restart')}
-                            className="p-2 text-slate-300 hover:text-indigo-400 hover:bg-indigo-500/10 rounded-lg transition-colors cursor-pointer"
-                            title="Khởi động lại service"
-                          >
-                            <RotateCw className="w-4 h-4" />
-                          </motion.button>
-                          <motion.button
-                            whileTap={{ scale: 0.95 }}
-                            transition={spring.press}
-                            onClick={() => handleActionClick(service, 'stop')}
-                            className="p-2 text-slate-300 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer"
-                            title="Dừng service"
-                          >
-                            <Square className="w-4 h-4" />
-                          </motion.button>
-                        </>
-                      ) : (
-                        <motion.button
-                          whileTap={{ scale: 0.95 }}
-                          transition={spring.press}
-                          onClick={() => handleActionClick(service, 'start')}
-                          className="p-2 text-emerald-400 hover:bg-emerald-500/10 rounded-lg transition-colors cursor-pointer"
-                          title="Khởi chạy service"
-                        >
-                          <Play className="w-4 h-4" />
-                        </motion.button>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="text-[11px] text-slate-500 italic px-2 py-1 bg-slate-950/60 rounded-lg border border-slate-800">
-                      {isProtected ? 'Đã khóa an toàn' : 'Chỉ xem'}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </motion.div>
-          )
-        })}
-
-        {!isLoading && filteredServices.length === 0 && (
-          <div className="text-center py-12 text-slate-500 text-xs bg-slate-900/40 rounded-2xl border border-slate-800">
-            Không tìm thấy service nào khớp với tiêu chí tìm kiếm.
-          </div>
-        )}
-      </div>
-
-      {/* Pagination (12 items per page) */}
-      {filteredServices.length > 0 && (
-        <Pagination
-          currentPage={currentPage}
-          totalItems={filteredServices.length}
-          pageSize={pageSize}
-          onPageChange={setCurrentPage}
-          itemName="services"
+      {actionError && (
+        <ErrorBanner
+          title="Lỗi thực thi service"
+          message={actionError}
+          onDismiss={() => setActionError(null)}
         />
       )}
 
-      {/* 2-Step Confirmation Modal */}
+      {error && <ErrorBanner title="Lỗi tải services" message={error} onRetry={fetchServicesList} />}
+
+      {/* Search & Filter Toolbar */}
+      <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+        <div className="relative w-full sm:w-80">
+          <Search className="w-4 h-4 text-[var(--muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Tìm theo tên service, mô tả..."
+            aria-label="Tìm systemd service"
+            className="np-input pl-9 font-mono text-xs"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {(
+            [
+              { id: 'all', label: 'Tất cả' },
+              { id: 'core_protected', label: 'Lõi bảo vệ' },
+              { id: 'application', label: 'Ứng dụng' },
+              { id: 'system', label: 'Hệ thống' },
+            ] as const
+          ).map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setCategoryFilter(f.id)}
+              className={`np-btn text-xs ${
+                categoryFilter === f.id ? 'bg-[var(--ink)] text-[var(--surface)]' : ''
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {isLoading && services.length === 0 ? (
+        <div className="np-card p-10 text-center flex items-center justify-center gap-2 text-xs text-[var(--muted)]">
+          <RefreshCw className="w-4 h-4 animate-spin motion-reduce:animate-none text-[var(--ink)]" />
+          <span>Đang truy vấn các units systemd trên máy chủ...</span>
+        </div>
+      ) : filteredServices.length === 0 ? (
+        <EmptyState
+          icon={<Activity className="w-5 h-5" />}
+          title="Không tìm thấy service nào"
+          description="Thử thay đổi bộ lọc hoặc từ khóa tìm kiếm."
+          action={
+            (searchTerm || categoryFilter !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchTerm('')
+                  setCategoryFilter('all')
+                }}
+                className="np-btn text-xs"
+              >
+                Xóa bộ lọc
+              </button>
+            )
+          }
+        />
+      ) : (
+        <div className="np-table-wrap np-table-responsive" tabIndex={0} role="region" aria-label="Danh sách dịch vụ systemd">
+          <table className="np-table">
+            <thead>
+              <tr>
+                <th>Unit & Mô tả</th>
+                <th>PID</th>
+                <th>Trạng thái</th>
+                <th>Quyền Guardrail</th>
+                <th className="text-right">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pageItems.map((service) => {
+                const isActive = service.activeState === 'active'
+                const isFailed = service.activeState === 'failed'
+                const isProtected = service.isProtected || service.category === 'core_protected'
+                const canMutate = !isProtected && (isRoot || (canEdit && service.isAllowlisted))
+
+                return (
+                  <tr key={service.name}>
+                    <td data-label="Unit">
+                      <div className="min-w-0 text-left">
+                        <div className="font-mono font-bold text-sm text-[var(--ink)] break-all">
+                          {service.name}
+                        </div>
+                        <div className="text-xs text-[var(--muted)] mt-0.5">
+                          {service.description || 'Không có mô tả chi tiết'}
+                        </div>
+                      </div>
+                    </td>
+
+                    <td data-label="PID">
+                      <span className="font-mono text-xs tabular-nums text-[var(--muted)]">
+                        {service.mainPid > 0 ? service.mainPid : '—'}
+                      </span>
+                    </td>
+
+                    <td data-label="Trạng thái">
+                      <div className="flex flex-col items-end sm:items-start gap-1">
+                        <StatusBadge
+                          tone={isActive ? 'green' : isFailed ? 'pink' : 'neutral'}
+                          icon={isActive ? 'ok' : isFailed ? 'err' : 'paused'}
+                          label={`${service.activeState} (${service.subState})`}
+                        />
+                        <span className="font-mono text-[11px] text-[var(--muted)]">
+                          load: {service.loadState}
+                        </span>
+                      </div>
+                    </td>
+
+                    <td data-label="Guardrail">
+                      {isProtected ? (
+                        <StatusBadge tone="pink" icon="lock" label="Bảo vệ lõi" />
+                      ) : canMutate ? (
+                        <StatusBadge
+                          tone="blue"
+                          icon="shield"
+                          label={isRoot ? 'Root cho phép' : 'Cho phép'}
+                        />
+                      ) : (
+                        <StatusBadge tone="neutral" icon="none" label="Chỉ quan sát" />
+                      )}
+                    </td>
+
+                    <td data-label="Thao tác">
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setLogModalTarget(service)}
+                          aria-label={`Xem journald logs của ${service.name}`}
+                          title="Xem journald logs"
+                          className="np-btn px-2.5 min-h-9 text-xs"
+                        >
+                          <Terminal className="w-3.5 h-3.5" />
+                          <span className="sm:hidden">Logs</span>
+                        </button>
+
+                        {canMutate && (
+                          <>
+                            {isActive ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleActionClick(service, 'restart')}
+                                  aria-label={`Khởi động lại ${service.name}`}
+                                  title="Khởi động lại"
+                                  className="np-btn px-2.5 min-h-9 text-xs"
+                                >
+                                  <RotateCw className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleActionClick(service, 'stop')}
+                                  aria-label={`Dừng ${service.name}`}
+                                  title="Dừng"
+                                  className="np-btn px-2.5 min-h-9 text-xs hover:bg-[var(--pink)]"
+                                >
+                                  <Square className="w-3.5 h-3.5 text-[var(--accent)]" />
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleActionClick(service, 'start')}
+                                aria-label={`Khởi chạy ${service.name}`}
+                                title="Khởi chạy"
+                                className="np-btn px-2.5 min-h-9 text-xs bg-[var(--green)]"
+                              >
+                                <Play className="w-3.5 h-3.5 text-[#14532d]" />
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+
+          <Pagination
+            currentPage={currentPage}
+            totalItems={filteredServices.length}
+            pageSize={pageSize}
+            onPageChange={setCurrentPage}
+            itemName="services"
+          />
+        </div>
+      )}
+
       {activeModal && (
         <ConfirmModal
           isOpen={true}
@@ -390,16 +349,15 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ currentUser }) => {
         />
       )}
 
-      {/* Service Journald Logs Modal */}
       {logModalTarget && (
         <LogModal
           isOpen={true}
           title={`Journald Logs: ${logModalTarget.name}`}
-          subtitle={`Unit: ${logModalTarget.name} • Trạng thái: ${logModalTarget.activeState}`}
+          subtitle={`Unit: ${logModalTarget.name} · Trạng thái: ${logModalTarget.activeState}`}
           fetchLogs={() => getServiceLogs(logModalTarget.name, 200)}
           onClose={() => setLogModalTarget(null)}
         />
       )}
-    </motion.div>
+    </div>
   )
 }

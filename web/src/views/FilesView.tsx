@@ -1,31 +1,22 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react'
-import { motion, AnimatePresence } from 'motion/react'
+import React, { useState, useEffect, useCallback, useRef, useId } from 'react'
 import {
   Folder,
-  FolderOpen,
   FileText,
   FileCode,
   FileArchive,
   ChevronRight,
   RefreshCw,
-  Save,
-  X,
-  AlertTriangle,
-  ShieldCheck,
   Check,
-  Plus,
   Trash2,
   Edit2,
   Download,
   Upload,
   Bookmark as BookmarkIcon,
-  HardDrive,
   CornerLeftUp,
   FilePlus,
   FolderPlus,
-  Info,
+  X,
 } from 'lucide-react'
-import { spring, transition } from '../lib/motion'
 import { FileItem, FileContent, Bookmark, User } from '../types'
 import { canUserEditTab } from '../lib/permissions'
 import {
@@ -40,6 +31,8 @@ import {
   downloadFileUrl,
   getFileBookmarks,
 } from '../lib/api'
+import { ModalDialog } from '../components/ui/ModalDialog'
+import { PageHeader, StatusBadge, ErrorBanner, EmptyState } from '../components/ui/Primitives'
 
 interface FilesViewProps {
   currentUser?: User | null
@@ -54,32 +47,30 @@ export const FilesView: React.FC<FilesViewProps> = ({ currentUser }) => {
   const [error, setError] = useState<string | null>(null)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
 
-  // Manual path input
   const [isEditingPath, setIsEditingPath] = useState(false)
   const [inputPath, setInputPath] = useState('/home/stephen')
 
-  // Code editor modal state
   const [editingFile, setEditingFile] = useState<FileContent | null>(null)
   const [editorContent, setEditorContent] = useState<string>('')
   const [isSaving, setIsSaving] = useState<boolean>(false)
 
-  // Creation modals
   const [isNewFileOpen, setIsNewFileOpen] = useState(false)
   const [newFileName, setNewFileName] = useState('')
   const [isNewFolderOpen, setIsNewFolderOpen] = useState(false)
   const [newFolderName, setNewFolderName] = useState('')
 
-  // Rename modal
   const [itemToRename, setItemToRename] = useState<FileItem | null>(null)
   const [renameTargetName, setRenameTargetName] = useState('')
 
-  // Delete modal
   const [itemToDelete, setItemToDelete] = useState<FileItem | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
 
-  // Upload file ref
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [isUploading, setIsUploading] = useState(false)
+
+  const newFileInputId = useId()
+  const newFolderInputId = useId()
+  const renameInputId = useId()
 
   const loadDirectory = useCallback(async (path: string) => {
     setIsLoading(true)
@@ -89,9 +80,8 @@ export const FilesView: React.FC<FilesViewProps> = ({ currentUser }) => {
       setItems(data.items || [])
       setCurrentPath(data.currentPath || path)
       setInputPath(data.currentPath || path)
-    } catch (err: any) {
-      const msg = err?.response?.data?.error || err.message || 'Không thể tải thư mục'
-      setError(msg)
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Không thể tải thư mục')
     } finally {
       setIsLoading(false)
     }
@@ -102,7 +92,6 @@ export const FilesView: React.FC<FilesViewProps> = ({ currentUser }) => {
       const bm = await getFileBookmarks()
       setBookmarks(bm)
     } catch {
-      // Graceful fallback to default bookmarks
       setBookmarks([
         { name: 'Home stephen', path: '/home/stephen', icon: 'home' },
         { name: 'NodePilot Project', path: '/home/stephen/nodepilot', icon: 'project' },
@@ -119,9 +108,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ currentUser }) => {
     loadBookmarks()
   }, [loadDirectory])
 
-  const handleOpenFolder = (folderPath: string) => {
-    loadDirectory(folderPath)
-  }
+  const handleOpenFolder = (folderPath: string) => loadDirectory(folderPath)
 
   const handleGoUp = () => {
     if (currentPath === '/' || currentPath === '.') return
@@ -138,9 +125,8 @@ export const FilesView: React.FC<FilesViewProps> = ({ currentUser }) => {
       const content = await getFileContent(filePath)
       setEditingFile(content)
       setEditorContent(content.content)
-    } catch (err: any) {
-      const msg = err?.response?.data?.error || err.message || 'Không thể mở file'
-      setError(msg)
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Không thể mở file')
     } finally {
       setIsLoading(false)
     }
@@ -150,7 +136,6 @@ export const FilesView: React.FC<FilesViewProps> = ({ currentUser }) => {
     if (!editingFile) return
     setIsSaving(true)
     setError(null)
-
     try {
       const updated = await saveFileContent(editingFile.relPath, editorContent, editingFile.sha256)
       setEditingFile(updated)
@@ -158,9 +143,8 @@ export const FilesView: React.FC<FilesViewProps> = ({ currentUser }) => {
       setSuccessMessage(`Đã lưu tệp ${fileName} thành công`)
       setTimeout(() => setSuccessMessage(null), 3000)
       await loadDirectory(currentPath)
-    } catch (err: any) {
-      const msg = err?.response?.data?.error || err.message || 'Lưu file thất bại'
-      setError(msg)
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Lưu file thất bại')
     } finally {
       setIsSaving(false)
     }
@@ -176,8 +160,8 @@ export const FilesView: React.FC<FilesViewProps> = ({ currentUser }) => {
       setIsNewFileOpen(false)
       setNewFileName('')
       await loadDirectory(currentPath)
-    } catch (err: any) {
-      setError(err?.response?.data?.error || err.message || 'Lỗi khi tạo tệp')
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Lỗi khi tạo tệp')
     }
   }
 
@@ -191,8 +175,8 @@ export const FilesView: React.FC<FilesViewProps> = ({ currentUser }) => {
       setIsNewFolderOpen(false)
       setNewFolderName('')
       await loadDirectory(currentPath)
-    } catch (err: any) {
-      setError(err?.response?.data?.error || err.message || 'Lỗi khi tạo thư mục')
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Lỗi khi tạo thư mục')
     }
   }
 
@@ -206,8 +190,8 @@ export const FilesView: React.FC<FilesViewProps> = ({ currentUser }) => {
       setSuccessMessage(`Đã đổi tên thành "${renameTargetName.trim()}"`)
       setItemToRename(null)
       await loadDirectory(currentPath)
-    } catch (err: any) {
-      setError(err?.response?.data?.error || err.message || 'Lỗi khi đổi tên')
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Lỗi khi đổi tên')
     }
   }
 
@@ -220,8 +204,8 @@ export const FilesView: React.FC<FilesViewProps> = ({ currentUser }) => {
       setSuccessMessage(`Đã xóa "${itemToDelete.name}"`)
       setItemToDelete(null)
       await loadDirectory(currentPath)
-    } catch (err: any) {
-      setError(err?.response?.data?.error || err.message || 'Lỗi khi xóa tệp/thư mục')
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Lỗi khi xóa tệp/thư mục')
     } finally {
       setIsDeleting(false)
     }
@@ -236,8 +220,8 @@ export const FilesView: React.FC<FilesViewProps> = ({ currentUser }) => {
       await uploadFile(currentPath, file)
       setSuccessMessage(`Đã tải lên tệp "${file.name}"`)
       await loadDirectory(currentPath)
-    } catch (err: any) {
-      setError(err?.response?.data?.error || err.message || 'Lỗi khi tải tệp lên')
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Lỗi khi tải tệp lên')
     } finally {
       setIsUploading(false)
       if (fileInputRef.current) fileInputRef.current.value = ''
@@ -247,156 +231,109 @@ export const FilesView: React.FC<FilesViewProps> = ({ currentUser }) => {
   const formatBytes = (bytes: number) => {
     if (bytes <= 0) return '0 B'
     const units = ['B', 'KiB', 'MiB', 'GiB']
-    const i = Math.floor(Math.log(bytes) / Math.log(1024))
+    const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
     return `${(bytes / Math.pow(1024, i)).toFixed(1)} ${units[i]}`
   }
 
   const getFileIcon = (item: FileItem) => {
-    if (item.isDir) {
-      return <Folder className="w-4 h-4 text-amber-400 shrink-0" />
-    }
+    if (item.isDir) return <Folder className="w-4 h-4 text-[var(--ink-amber)] shrink-0" />
     const ext = item.name.split('.').pop()?.toLowerCase()
     if (['ts', 'tsx', 'js', 'jsx', 'json', 'yaml', 'yml', 'conf', 'sh', 'py', 'go'].includes(ext || '')) {
-      return <FileCode className="w-4 h-4 text-teal-400 shrink-0" />
+      return <FileCode className="w-4 h-4 text-[var(--ink-teal)] shrink-0" />
     }
     if (['zip', 'tar', 'gz', 'bz2', 'xz'].includes(ext || '')) {
-      return <FileArchive className="w-4 h-4 text-purple-400 shrink-0" />
+      return <FileArchive className="w-4 h-4 text-[var(--ink-purple)] shrink-0" />
     }
-    return <FileText className="w-4 h-4 text-slate-400 shrink-0" />
+    return <FileText className="w-4 h-4 text-[var(--muted)] shrink-0" />
   }
 
-  // Parse path breadcrumbs
   const pathParts = currentPath.split('/').filter(Boolean)
 
   return (
     <div className="space-y-5">
-      {/* Top Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white flex items-center space-x-2.5">
-            <FolderOpen className="w-6 h-6 text-indigo-400" />
-            <span>Trình duyệt Tệp & Cấu trúc Dự án (VPS Explorer)</span>
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-400 mt-1">
-            Khám phá toàn bộ cấu trúc thư mục máy chủ, chỉnh sửa mã nguồn trực tiếp và quản lý tệp tin từ xa.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {canEdit ? (
+      <PageHeader
+        title="Trình duyệt Tệp & Cấu trúc Dự án"
+        description="Khám phá cấu trúc thư mục máy chủ, chỉnh sửa tệp trực tiếp và quản lý tài nguyên từ xa."
+        actions={
+          canEdit ? (
             <>
-              <input
-                type="file"
-                ref={fileInputRef}
-                onChange={handleUploadFileChange}
-                className="hidden"
-              />
-
-              <motion.button
-                whileTap={{ scale: 0.96 }}
-                transition={spring.press}
+              <input type="file" ref={fileInputRef} onChange={handleUploadFileChange} className="hidden" />
+              <button
+                type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={isUploading}
-                className="flex items-center space-x-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold cursor-pointer border border-slate-700 transition-colors"
+                className="np-btn text-xs"
               >
-                <Upload className={`w-3.5 h-3.5 text-teal-400 ${isUploading ? 'animate-bounce' : ''}`} />
-                <span>{isUploading ? 'Đang tải lên...' : 'Tải lên tệp'}</span>
-              </motion.button>
-
-              <motion.button
-                whileTap={{ scale: 0.96 }}
-                transition={spring.press}
-                onClick={() => setIsNewFolderOpen(true)}
-                className="flex items-center space-x-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold cursor-pointer border border-slate-700 transition-colors"
-              >
-                <FolderPlus className="w-3.5 h-3.5 text-amber-400" />
+                <Upload className="w-3.5 h-3.5" />
+                <span>{isUploading ? 'Đang tải lên...' : 'Tải lên'}</span>
+              </button>
+              <button type="button" onClick={() => setIsNewFolderOpen(true)} className="np-btn text-xs">
+                <FolderPlus className="w-3.5 h-3.5" />
                 <span>Thư mục mới</span>
-              </motion.button>
-
-              <motion.button
-                whileTap={{ scale: 0.96 }}
-                transition={spring.press}
-                onClick={() => setIsNewFileOpen(true)}
-                className="flex items-center space-x-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold cursor-pointer shadow-lg shadow-indigo-600/20 transition-colors"
-              >
+              </button>
+              <button type="button" onClick={() => setIsNewFileOpen(true)} className="np-btn-primary text-xs">
                 <FilePlus className="w-4 h-4" />
                 <span>Tệp mới</span>
-              </motion.button>
+              </button>
             </>
           ) : (
-            <span className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 text-xs font-mono flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-teal-400" /> Chế độ chỉ xem (Read-only)
-            </span>
-          )}
-        </div>
-      </div>
+            <StatusBadge tone="blue" icon="shield" label="Chế độ chỉ xem" />
+          )
+        }
+      />
 
-      {/* Bookmarks Chips */}
-      <div className="flex items-center space-x-2 overflow-x-auto pb-1 text-xs">
-        <span className="text-slate-400 flex items-center space-x-1 shrink-0 font-medium">
-          <BookmarkIcon className="w-3.5 h-3.5 text-indigo-400" />
+      {/* Bookmarks */}
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="text-[var(--muted)] inline-flex items-center gap-1 font-semibold">
+          <BookmarkIcon className="w-3.5 h-3.5" />
           <span>Lối tắt:</span>
         </span>
         {bookmarks.map((bm) => (
           <button
             key={bm.path}
+            type="button"
             onClick={() => loadDirectory(bm.path)}
-            className={`px-3 py-1.5 rounded-xl border text-xs font-medium cursor-pointer shrink-0 transition-colors font-mono flex items-center space-x-1.5 ${
-              currentPath === bm.path
-                ? 'bg-indigo-600/20 text-indigo-300 border-indigo-500/40'
-                : 'bg-slate-900/60 text-slate-400 border-slate-800 hover:text-white hover:bg-slate-800/60'
+            className={`np-btn min-h-8 px-2.5 font-mono text-xs ${
+              currentPath === bm.path ? 'bg-[var(--ink)] text-[var(--surface)]' : ''
             }`}
           >
-            <span>{bm.name}</span>
+            {bm.name}
           </button>
         ))}
       </div>
 
-      {/* Notification Banners */}
-      <AnimatePresence>
-        {error && (
-          <motion.div
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            className="p-3.5 bg-rose-500/10 border border-rose-500/20 rounded-xl text-xs text-rose-300 flex items-center justify-between"
-          >
-            <div className="flex items-center space-x-2">
-              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-              <span>{error}</span>
-            </div>
-            <button onClick={() => setError(null)} className="p-1 hover:text-rose-100 cursor-pointer">
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </motion.div>
-        )}
+      {error && <ErrorBanner title="Lỗi thao tác tệp" message={error} onDismiss={() => setError(null)} />}
 
-        {successMessage && (
-          <motion.div
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            className="p-3.5 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-xs text-emerald-300 flex items-center justify-between"
-          >
-            <div className="flex items-center space-x-2">
-              <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>{successMessage}</span>
-            </div>
-            <button onClick={() => setSuccessMessage(null)} className="p-1 hover:text-emerald-100 cursor-pointer">
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Breadcrumb Navigation Bar */}
-      <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-3 flex items-center justify-between gap-3">
-        <div className="flex items-center space-x-2 flex-1 min-w-0">
+      {successMessage && (
+        <div
+          role="status"
+          className="rounded-xl border-[1.5px] border-[var(--ink)] bg-[var(--green)] px-4 py-3 text-xs text-[var(--ink)] flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2 font-semibold">
+            <Check className="w-4 h-4 text-[var(--ink-green)] shrink-0" />
+            <span>{successMessage}</span>
+          </div>
           <button
+            type="button"
+            onClick={() => setSuccessMessage(null)}
+            aria-label="Ẩn thông báo"
+            className="p-1 rounded hover:bg-[var(--surface)] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Breadcrumb Bar */}
+      <div className="np-card p-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 flex-1 min-w-0">
+          <button
+            type="button"
             onClick={handleGoUp}
             disabled={currentPath === '/' || currentPath === '.'}
-            className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 disabled:opacity-30 rounded-lg cursor-pointer transition-colors shrink-0"
+            aria-label="Lên một cấp thư mục"
             title="Lên một cấp thư mục"
+            className="np-btn w-9 min-h-9 px-0 shrink-0"
           >
             <CornerLeftUp className="w-4 h-4" />
           </button>
@@ -408,30 +345,24 @@ export const FilesView: React.FC<FilesViewProps> = ({ currentUser }) => {
                 setIsEditingPath(false)
                 loadDirectory(inputPath.trim() || '/')
               }}
-              className="flex-1 flex items-center space-x-2"
+              className="flex-1 flex items-center gap-2 min-w-0"
             >
               <input
                 type="text"
                 value={inputPath}
                 onChange={(e) => setInputPath(e.target.value)}
-                autoFocus
                 onBlur={() => setIsEditingPath(false)}
-                className="w-full px-3 py-1 bg-slate-950 border border-indigo-500 rounded-lg text-xs text-white font-mono focus:outline-none"
+                autoFocus
+                aria-label="Đường dẫn thư mục"
+                className="np-input min-h-9 py-1 font-mono text-xs"
               />
             </form>
           ) : (
-            <div
-              onClick={() => setIsEditingPath(true)}
-              className="flex items-center space-x-1.5 text-xs font-mono text-slate-300 overflow-x-auto py-1 px-2 rounded-lg hover:bg-slate-800/50 cursor-pointer flex-1"
-              title="Bấm để nhập đường dẫn trực tiếp"
-            >
+            <div className="flex items-center flex-wrap gap-1 text-xs font-mono text-[var(--ink)] flex-1 min-w-0">
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  loadDirectory('/')
-                }}
-                className="hover:text-indigo-400 transition-colors font-semibold"
+                onClick={() => loadDirectory('/')}
+                className="px-1.5 py-1 rounded hover:bg-[var(--yellow)] font-bold cursor-pointer"
               >
                 /
               </button>
@@ -440,15 +371,12 @@ export const FilesView: React.FC<FilesViewProps> = ({ currentUser }) => {
                 const isLast = idx === pathParts.length - 1
                 return (
                   <React.Fragment key={subPath}>
-                    <ChevronRight className="w-3 h-3 text-slate-600 shrink-0" />
+                    <ChevronRight className="w-3.5 h-3.5 text-[var(--muted)] shrink-0" />
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        loadDirectory(subPath)
-                      }}
-                      className={`hover:text-indigo-400 transition-colors ${
-                        isLast ? 'text-indigo-300 font-semibold' : 'text-slate-400'
+                      onClick={() => loadDirectory(subPath)}
+                      className={`px-1.5 py-1 rounded hover:bg-[var(--yellow)] cursor-pointer break-all ${
+                        isLast ? 'font-bold bg-[var(--paper-deep)]' : 'text-[var(--muted)]'
                       }`}
                     >
                       {part}
@@ -456,423 +384,327 @@ export const FilesView: React.FC<FilesViewProps> = ({ currentUser }) => {
                   </React.Fragment>
                 )
               })}
+              <button
+                type="button"
+                onClick={() => setIsEditingPath(true)}
+                aria-label="Sửa đường dẫn trực tiếp"
+                className="ml-auto px-2 py-1 text-[11px] text-[var(--muted)] hover:text-[var(--ink)] rounded hover:bg-[var(--paper-deep)] cursor-pointer"
+              >
+                Nhập đường dẫn
+              </button>
             </div>
           )}
         </div>
 
-        <motion.button
-          whileTap={{ scale: 0.95 }}
-          transition={spring.press}
+        <button
+          type="button"
           onClick={() => loadDirectory(currentPath)}
-          className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg cursor-pointer transition-colors shrink-0"
-          title="Làm mới thư mục"
+          aria-label="Làm mới thư mục"
+          className="np-btn w-9 min-h-9 px-0 shrink-0"
         >
-          <RefreshCw className={`w-4 h-4 text-indigo-400 ${isLoading ? 'animate-spin' : ''}`} />
-        </motion.button>
+          <RefreshCw
+            className={`w-4 h-4 ${isLoading ? 'animate-spin motion-reduce:animate-none' : ''}`}
+          />
+        </button>
       </div>
 
-      {/* File & Directory Table */}
-      <div className="bg-slate-900/60 border border-slate-800 rounded-2xl overflow-hidden shadow-lg">
-        {isLoading ? (
-          <div className="p-12 text-center text-slate-500 text-xs flex flex-col items-center justify-center space-y-2">
-            <RefreshCw className="w-5 h-5 text-indigo-400 animate-spin" />
-            <span>Đang quét tệp và thư mục...</span>
-          </div>
-        ) : items.length === 0 ? (
-          <div className="p-12 text-center text-slate-500 text-xs">
-            <Folder className="w-8 h-8 text-slate-600 mx-auto mb-2" />
-            <span>Thư mục trống</span>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-950/60 text-slate-400 font-mono uppercase text-[11px] border-b border-slate-800">
-                <tr>
-                  <th className="py-3 px-4">Tên tệp / thư mục</th>
-                  <th className="py-3 px-4">Kích thước</th>
-                  <th className="py-3 px-4">Quyền (Mode)</th>
-                  <th className="py-3 px-4">Chủ sở hữu</th>
-                  <th className="py-3 px-4">Sửa đổi lần cuối</th>
-                  <th className="py-3 px-4 text-right">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60 text-slate-300">
-                {items.map((item) => (
-                  <tr
-                    key={item.name}
-                    className="hover:bg-slate-800/30 transition-colors group cursor-pointer"
-                    onClick={() => {
-                      if (item.isDir) {
-                        handleOpenFolder(item.relPath)
-                      } else {
-                        handleOpenFile(item.relPath)
-                      }
-                    }}
-                  >
-                    <td className="py-2.5 px-4 font-mono font-medium text-white flex items-center space-x-2.5">
-                      {getFileIcon(item)}
-                      <span className="truncate group-hover:text-indigo-300 transition-colors">
-                        {item.name}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-4 font-mono text-slate-400">
-                      {item.isDir ? <span className="text-slate-600">—</span> : formatBytes(item.size)}
-                    </td>
-                    <td className="py-2.5 px-4 font-mono text-slate-400 text-[11px]">
-                      {item.mode || '-rw-r--r--'}
-                    </td>
-                    <td className="py-2.5 px-4 font-mono text-slate-400 text-[11px]">
-                      {item.owner || 'stephen:stephen'}
-                    </td>
-                    <td className="py-2.5 px-4 font-mono text-slate-400 text-[11px]">
-                      {item.modTime ? new Date(item.modTime).toLocaleString('vi-VN') : '—'}
-                    </td>
-                    <td className="py-2.5 px-4 text-right" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex items-center justify-end space-x-1">
-                        {!item.isDir && (
-                          <>
-                            <button
-                              onClick={() => handleOpenFile(item.relPath)}
-                              className="p-1.5 text-slate-400 hover:text-indigo-400 hover:bg-indigo-500/10 rounded-lg transition-colors cursor-pointer"
-                              title={canEdit ? "Sửa tệp" : "Xem nội dung tệp"}
-                            >
-                              <Edit2 className="w-3.5 h-3.5" />
-                            </button>
-                            <a
-                              href={downloadFileUrl(item.relPath)}
-                              download={item.name}
-                              className="p-1.5 text-slate-400 hover:text-teal-400 hover:bg-teal-500/10 rounded-lg transition-colors cursor-pointer"
-                              title="Tải về máy"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                            </a>
-                          </>
-                        )}
-                        {canEdit && (
-                          <>
-                            <button
-                              onClick={() => {
-                                setItemToRename(item)
-                                setRenameTargetName(item.name)
-                              }}
-                              className="p-1.5 text-slate-400 hover:text-amber-400 hover:bg-amber-500/10 rounded-lg transition-colors cursor-pointer"
-                              title="Đổi tên"
-                            >
-                              <FileText className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              onClick={() => setItemToDelete(item)}
-                              className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer"
-                              title="Xóa"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* Editor Modal */}
-      <AnimatePresence>
-        {editingFile && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              transition={spring.dialog}
-              className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-4xl p-6 shadow-2xl relative flex flex-col max-h-[90vh]"
-            >
-              <div className="flex items-center justify-between pb-4 border-b border-slate-800 shrink-0">
-                <div>
-                  <h3 className="text-sm font-bold text-white flex items-center space-x-2">
-                    <FileCode className="w-4 h-4 text-indigo-400" />
-                    <span>Chỉnh sửa: {editingFile.name || editingFile.relPath.split('/').pop()}</span>
-                  </h3>
-                  <span className="text-[11px] font-mono text-slate-500">{editingFile.relPath}</span>
-                </div>
-                <button
-                  onClick={() => setEditingFile(null)}
-                  className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="mt-4 flex-1 flex flex-col min-h-0">
-                <textarea
-                  value={editorContent}
-                  onChange={(e) => canEdit && setEditorContent(e.target.value)}
-                  readOnly={!canEdit}
-                  rows={20}
-                  className={`w-full flex-1 p-3.5 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-indigo-200 focus:outline-none focus:border-indigo-500 resize-none font-normal leading-relaxed ${
-                    !canEdit ? 'opacity-85 select-text cursor-default' : ''
-                  }`}
-                  spellCheck={false}
-                />
-              </div>
-
-              <div className="mt-4 pt-3 border-t border-slate-800 flex items-center justify-between shrink-0">
-                <span className="text-[11px] text-slate-500 font-mono">
-                  Dung lượng: {formatBytes(editingFile.size)} • SHA256:{' '}
-                  {editingFile.sha256 ? editingFile.sha256.substring(0, 12) + '...' : 'none'}
-                  {!canEdit && ' • Chế độ chỉ đọc'}
-                </span>
-                <div className="flex items-center space-x-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditingFile(null)}
-                    className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-medium cursor-pointer"
-                  >
-                    Đóng
-                  </button>
-                  {canEdit && (
+      {/* File Table */}
+      {isLoading ? (
+        <div className="np-card p-10 text-center flex items-center justify-center gap-2 text-xs text-[var(--muted)]">
+          <RefreshCw className="w-4 h-4 animate-spin motion-reduce:animate-none text-[var(--ink)]" />
+          <span>Đang quét tệp và thư mục...</span>
+        </div>
+      ) : items.length === 0 ? (
+        <EmptyState
+          icon={<Folder className="w-5 h-5" />}
+          title="Thư mục trống"
+          description={`Không có tệp hoặc thư mục con trong ${currentPath}.`}
+        />
+      ) : (
+        <div className="np-table-wrap np-table-responsive" tabIndex={0} role="region" aria-label="Danh sách tệp và thư mục">
+          <table className="np-table">
+            <thead>
+              <tr>
+                <th>Tên tệp / thư mục</th>
+                <th>Kích thước</th>
+                <th>Quyền (Mode)</th>
+                <th>Chủ sở hữu</th>
+                <th>Sửa đổi lần cuối</th>
+                <th className="text-right">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((item) => (
+                <tr key={item.name}>
+                  <td data-label="Tên">
                     <button
                       type="button"
-                      disabled={isSaving}
-                      onClick={handleSave}
-                      className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-xl text-xs font-semibold cursor-pointer shadow-lg shadow-indigo-600/20"
+                      onClick={() =>
+                        item.isDir ? handleOpenFolder(item.relPath) : handleOpenFile(item.relPath)
+                      }
+                      className="inline-flex items-center gap-2 font-mono font-bold text-[var(--ink)] hover:text-[var(--accent)] cursor-pointer text-left break-all"
                     >
-                      {isSaving ? 'Đang lưu...' : 'Lưu tệp'}
+                      {getFileIcon(item)}
+                      <span>{item.name}</span>
                     </button>
-                  )}
-                </div>
+                  </td>
+                  <td data-label="Kích thước" className="font-mono text-xs text-[var(--muted)] tabular-nums">
+                    {item.isDir ? '—' : formatBytes(item.size)}
+                  </td>
+                  <td data-label="Mode" className="font-mono text-[11px] text-[var(--muted)]">
+                    {item.mode || '-rw-r--r--'}
+                  </td>
+                  <td data-label="Sở hữu" className="font-mono text-[11px] text-[var(--muted)]">
+                    {item.owner || 'stephen'}
+                  </td>
+                  <td data-label="Cập nhật" className="font-mono text-[11px] text-[var(--muted)] whitespace-nowrap">
+                    {item.modTime ? new Date(item.modTime).toLocaleString('vi-VN') : '—'}
+                  </td>
+                  <td data-label="Thao tác">
+                    <div className="flex items-center justify-end gap-1.5">
+                      {!item.isDir && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenFile(item.relPath)}
+                            aria-label={`${canEdit ? 'Sửa' : 'Xem'} tệp ${item.name}`}
+                            title={canEdit ? 'Sửa tệp' : 'Xem nội dung tệp'}
+                            className="np-btn px-2 min-h-9 text-xs"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                          <a
+                            href={downloadFileUrl(item.relPath)}
+                            download={item.name}
+                            aria-label={`Tải về ${item.name}`}
+                            title="Tải về máy"
+                            className="np-btn px-2 min-h-9 text-xs"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </a>
+                        </>
+                      )}
+                      {canEdit && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setItemToRename(item)
+                              setRenameTargetName(item.name)
+                            }}
+                            aria-label={`Đổi tên ${item.name}`}
+                            title="Đổi tên"
+                            className="np-btn px-2 min-h-9 text-xs"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setItemToDelete(item)}
+                            aria-label={`Xóa ${item.name}`}
+                            title="Xóa"
+                            className="np-btn px-2 min-h-9 text-xs hover:bg-[var(--pink)]"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 text-[var(--accent)]" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* File Editor Modal */}
+      {editingFile && (
+        <ModalDialog
+          isOpen={true}
+          onClose={() => setEditingFile(null)}
+          title={`Chỉnh sửa: ${editingFile.name || editingFile.relPath.split('/').pop()}`}
+          subtitle={editingFile.relPath}
+          size="lg"
+          icon={<FileCode className="w-5 h-5" />}
+          footer={
+            <div className="w-full flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)] font-mono">
+              <span>
+                {formatBytes(editingFile.size)} · SHA256:{' '}
+                {editingFile.sha256 ? `${editingFile.sha256.substring(0, 12)}...` : 'none'}
+                {!canEdit && ' · Chỉ đọc'}
+              </span>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setEditingFile(null)} className="np-btn text-xs">
+                  Đóng
+                </button>
+                {canEdit && (
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={handleSave}
+                    className="np-btn-primary text-xs"
+                  >
+                    {isSaving ? 'Đang lưu...' : 'Lưu tệp'}
+                  </button>
+                )}
               </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+            </div>
+          }
+        >
+          <textarea
+            value={editorContent}
+            onChange={(e) => canEdit && setEditorContent(e.target.value)}
+            readOnly={!canEdit}
+            rows={20}
+            aria-label={`Nội dung tệp ${editingFile.relPath}`}
+            className="w-full p-3.5 rounded-xl border-[1.5px] border-[var(--ink)] bg-[#161513] text-[#f4f2ec] font-mono text-xs leading-relaxed resize-y"
+            spellCheck={false}
+          />
+        </ModalDialog>
+      )}
 
       {/* New File Modal */}
-      <AnimatePresence>
-        {isNewFileOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              transition={spring.dialog}
-              className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-sm p-6 shadow-2xl relative"
-            >
-              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-                <h3 className="text-sm font-bold text-white flex items-center space-x-2">
-                  <FilePlus className="w-4 h-4 text-indigo-400" />
-                  <span>Tạo tệp mới</span>
-                </h3>
-                <button
-                  onClick={() => setIsNewFileOpen(false)}
-                  className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <form onSubmit={handleCreateNewFile} className="mt-4 space-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Tên tệp</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="ví dụ: config.json, main.go"
-                    value={newFileName}
-                    onChange={(e) => setNewFileName(e.target.value)}
-                    autoFocus
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-indigo-500 font-mono"
-                  />
-                </div>
-
-                <div className="flex justify-end space-x-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsNewFileOpen(false)}
-                    className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-medium cursor-pointer"
-                  >
-                    Hủy
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold cursor-pointer shadow-lg shadow-indigo-600/20"
-                  >
-                    Tạo tệp
-                  </button>
-                </div>
-              </form>
-            </motion.div>
+      <ModalDialog
+        isOpen={isNewFileOpen}
+        onClose={() => setIsNewFileOpen(false)}
+        title="Tạo tệp mới"
+        size="sm"
+        icon={<FilePlus className="w-5 h-5" />}
+      >
+        <form onSubmit={handleCreateNewFile} className="space-y-4">
+          <div>
+            <label htmlFor={newFileInputId} className="block text-xs font-bold text-[var(--ink)] mb-1.5">
+              Tên tệp
+            </label>
+            <input
+              id={newFileInputId}
+              type="text"
+              required
+              autoFocus
+              placeholder="ví dụ: config.json, main.go"
+              value={newFileName}
+              onChange={(e) => setNewFileName(e.target.value)}
+              className="np-input font-mono text-xs"
+            />
           </div>
-        )}
-      </AnimatePresence>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setIsNewFileOpen(false)} className="np-btn text-xs">
+              Hủy
+            </button>
+            <button type="submit" className="np-btn-primary text-xs">
+              Tạo tệp
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
 
       {/* New Folder Modal */}
-      <AnimatePresence>
-        {isNewFolderOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              transition={spring.dialog}
-              className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-sm p-6 shadow-2xl relative"
-            >
-              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-                <h3 className="text-sm font-bold text-white flex items-center space-x-2">
-                  <FolderPlus className="w-4 h-4 text-amber-400" />
-                  <span>Tạo thư mục mới</span>
-                </h3>
-                <button
-                  onClick={() => setIsNewFolderOpen(false)}
-                  className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <form onSubmit={handleCreateNewFolder} className="mt-4 space-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Tên thư mục</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="ví dụ: my-project, backups"
-                    value={newFolderName}
-                    onChange={(e) => setNewFolderName(e.target.value)}
-                    autoFocus
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-amber-500 font-mono"
-                  />
-                </div>
-
-                <div className="flex justify-end space-x-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsNewFolderOpen(false)}
-                    className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-medium cursor-pointer"
-                  >
-                    Hủy
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-semibold cursor-pointer shadow-lg shadow-amber-600/20"
-                  >
-                    Tạo thư mục
-                  </button>
-                </div>
-              </form>
-            </motion.div>
+      <ModalDialog
+        isOpen={isNewFolderOpen}
+        onClose={() => setIsNewFolderOpen(false)}
+        title="Tạo thư mục mới"
+        size="sm"
+        icon={<FolderPlus className="w-5 h-5" />}
+      >
+        <form onSubmit={handleCreateNewFolder} className="space-y-4">
+          <div>
+            <label htmlFor={newFolderInputId} className="block text-xs font-bold text-[var(--ink)] mb-1.5">
+              Tên thư mục
+            </label>
+            <input
+              id={newFolderInputId}
+              type="text"
+              required
+              autoFocus
+              placeholder="ví dụ: my-project, backups"
+              value={newFolderName}
+              onChange={(e) => setNewFolderName(e.target.value)}
+              className="np-input font-mono text-xs"
+            />
           </div>
-        )}
-      </AnimatePresence>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setIsNewFolderOpen(false)} className="np-btn text-xs">
+              Hủy
+            </button>
+            <button type="submit" className="np-btn-primary text-xs">
+              Tạo thư mục
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
 
       {/* Rename Modal */}
-      <AnimatePresence>
-        {itemToRename && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              transition={spring.dialog}
-              className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-sm p-6 shadow-2xl relative"
-            >
-              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-                <h3 className="text-sm font-bold text-white flex items-center space-x-2">
-                  <Edit2 className="w-4 h-4 text-amber-400" />
-                  <span>Đổi tên: {itemToRename.name}</span>
-                </h3>
-                <button
-                  onClick={() => setItemToRename(null)}
-                  className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <form onSubmit={handleRename} className="mt-4 space-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Tên mới</label>
-                  <input
-                    type="text"
-                    required
-                    value={renameTargetName}
-                    onChange={(e) => setRenameTargetName(e.target.value)}
-                    autoFocus
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-amber-500 font-mono"
-                  />
-                </div>
-
-                <div className="flex justify-end space-x-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setItemToRename(null)}
-                    className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-medium cursor-pointer"
-                  >
-                    Hủy
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-semibold cursor-pointer shadow-lg shadow-amber-600/20"
-                  >
-                    Lưu tên mới
-                  </button>
-                </div>
-              </form>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+      {itemToRename && (
+        <ModalDialog
+          isOpen={true}
+          onClose={() => setItemToRename(null)}
+          title={`Đổi tên: ${itemToRename.name}`}
+          size="sm"
+          icon={<Edit2 className="w-5 h-5" />}
+        >
+          <form onSubmit={handleRename} className="space-y-4">
+            <div>
+              <label htmlFor={renameInputId} className="block text-xs font-bold text-[var(--ink)] mb-1.5">
+                Tên mới
+              </label>
+              <input
+                id={renameInputId}
+                type="text"
+                required
+                autoFocus
+                value={renameTargetName}
+                onChange={(e) => setRenameTargetName(e.target.value)}
+                className="np-input font-mono text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setItemToRename(null)} className="np-btn text-xs">
+                Hủy
+              </button>
+              <button type="submit" className="np-btn-primary text-xs">
+                Lưu tên mới
+              </button>
+            </div>
+          </form>
+        </ModalDialog>
+      )}
 
       {/* Delete Modal */}
-      <AnimatePresence>
-        {itemToDelete && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              transition={spring.dialog}
-              className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-sm p-6 shadow-2xl relative"
-            >
-              <div className="w-10 h-10 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto mb-3">
-                <Trash2 className="w-5 h-5" />
-              </div>
-              <h3 className="text-sm font-bold text-white text-center">
-                Xóa {itemToDelete.isDir ? 'thư mục' : 'tệp'} "{itemToDelete.name}"?
-              </h3>
-              <p className="text-xs text-slate-400 text-center mt-1.5 font-mono">
-                {itemToDelete.relPath}
-              </p>
-              <p className="text-[11px] text-rose-400/80 text-center mt-1">
-                {itemToDelete.isDir
-                  ? 'Toàn bộ nội dung bên trong thư mục này sẽ bị xóa vĩnh viễn!'
-                  : 'Hành động này không thể hoàn tác!'}
-              </p>
-
-              <div className="mt-5 flex items-center justify-center space-x-2">
-                <button
-                  type="button"
-                  onClick={() => setItemToDelete(null)}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-medium cursor-pointer"
-                >
-                  Hủy bỏ
-                </button>
-                <button
-                  type="button"
-                  disabled={isDeleting}
-                  onClick={handleDelete}
-                  className="px-4 py-2 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white rounded-xl text-xs font-semibold cursor-pointer shadow-lg shadow-rose-600/20"
-                >
-                  {isDeleting ? 'Đang xóa...' : 'Xác nhận xóa'}
-                </button>
-              </div>
-            </motion.div>
+      {itemToDelete && (
+        <ModalDialog
+          isOpen={true}
+          onClose={() => setItemToDelete(null)}
+          title={`Xóa ${itemToDelete.isDir ? 'thư mục' : 'tệp'} "${itemToDelete.name}"?`}
+          size="sm"
+          disableClose={isDeleting}
+          icon={<Trash2 className="w-5 h-5 text-[var(--accent)]" />}
+          footer={
+            <>
+              <button type="button" autoFocus onClick={() => setItemToDelete(null)} className="np-btn text-xs">
+                Hủy bỏ
+              </button>
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={handleDelete}
+                className="np-btn-danger text-xs"
+              >
+                {isDeleting ? 'Đang xóa...' : 'Xác nhận xóa'}
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-2 text-xs">
+            <p className="font-mono font-bold text-[var(--ink)] break-all">{itemToDelete.relPath}</p>
+            <p className="text-[var(--accent-dark)] font-semibold">
+              {itemToDelete.isDir
+                ? 'Toàn bộ nội dung bên trong thư mục này sẽ bị xóa vĩnh viễn.'
+                : 'Hành động này không thể hoàn tác.'}
+            </p>
           </div>
-        )}
-      </AnimatePresence>
+        </ModalDialog>
+      )}
     </div>
   )
 }
