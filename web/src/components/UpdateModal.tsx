@@ -40,14 +40,14 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
 
     try {
       const res = await triggerUpdate()
-      setUpdateMessage(res.message || 'Lệnh cập nhật đã gửi tới Watchtower.')
+      setUpdateMessage(res.message || 'Đã ghi nhận trạng thái cập nhật phiên bản mới.')
       setIsDone(true)
 
       setTimeout(() => {
         window.location.reload()
       }, 7000)
     } catch (err: unknown) {
-      setUpdateError(err instanceof Error ? err.message : 'Không thể gửi lệnh tới Watchtower')
+      setUpdateError(err instanceof Error ? err.message : 'Không thể đồng bộ trạng thái cập nhật')
       setIsUpdating(false)
     }
   }
@@ -74,7 +74,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
       disableClose={isUpdating}
       size="sm"
       title={updateInfo?.hasUpdate ? 'Phát hiện phiên bản mới' : 'Trạng thái phiên bản'}
-      subtitle="Tự động cập nhật không cần gõ lệnh qua Watchtower & GHCR"
+      subtitle="Kiểm tra phiên bản từ GitHub & triển khai binary Go độc lập"
       icon={
         updateInfo?.hasUpdate ? (
           <ArrowUpCircle className="w-5 h-5 text-[var(--accent)]" />
@@ -112,7 +112,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                 {isUpdating ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none" />
-                    <span>Đang kích hoạt Watchtower...</span>
+                    <span>Đang đồng bộ phiên bản...</span>
                   </>
                 ) : (
                   <>
@@ -130,7 +130,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
         {isChecking ? (
           <div className="py-8 text-center space-y-2">
             <Loader2 className="w-7 h-7 animate-spin motion-reduce:animate-none mx-auto text-[var(--ink)]" />
-            <p className="text-xs text-[var(--muted)]">Đang quét kho Git và GitHub Registry...</p>
+            <p className="text-xs text-[var(--muted)]">Đang quét phiên bản mới nhất trên GitHub...</p>
           </div>
         ) : updateInfo?.hasUpdate ? (
           <>
@@ -168,9 +168,9 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
             <div className="p-3 rounded-xl border-[1.5px] border-[var(--ink)] bg-[var(--yellow)] flex items-start gap-2.5 text-xs text-[var(--ink)]">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <p className="font-bold">Cập nhật tự động (Zero-Downtime):</p>
+                <p className="font-bold">Triển khai Binary Go độc lập (systemd):</p>
                 <p className="text-[11px] leading-relaxed text-[var(--muted)]">
-                  Watchtower sẽ tải image pre-built mới từ GHCR và khởi động lại container trong 3-5 giây. Dữ liệu SQLite và cấu hình được bảo toàn 100%.
+                  Hệ thống chạy trực tiếp bằng binary hscc-api-linux (không dùng Docker/Watchtower). Tải bản build từ GitHub Actions/Releases hoặc cập nhật qua SSH và khởi động lại hscc-api.service. Dữ liệu SQLite được bảo toàn 100%.
                 </p>
               </div>
             </div>

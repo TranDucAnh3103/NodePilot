@@ -56,7 +56,7 @@ type Config struct {
 	CFAccessAllowedEmails []string
 }
 
-var GitCommit = "78559ae"
+var GitCommit = "dev"
 
 func LoadConfig() *Config {
 	host := getEnv("HSCC_HOST", "127.0.0.1")

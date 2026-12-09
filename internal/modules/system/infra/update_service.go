@@ -87,7 +87,7 @@ func (s *UpdateService) CheckUpdate(ctx context.Context) (*UpdateCheckResult, er
 		LatestVersion:  s.cfg.Version,
 		LatestCommit:   buildCommit,
 		Repository:     s.cfg.GitHubRepo,
-		UpdateMethod:   "watchtower",
+		UpdateMethod:   "standalone-binary",
 		PublishedAt:    time.Now().UTC().Format(time.RFC3339),
 	}
 
@@ -208,7 +208,7 @@ func (s *UpdateService) CheckUpdate(ctx context.Context) (*UpdateCheckResult, er
 	return result, nil
 }
 
-// TriggerUpdate calls Watchtower HTTP API to perform zero-downtime container update
+// TriggerUpdate records standalone binary version sync metadata and audit event
 func (s *UpdateService) TriggerUpdate(ctx context.Context, actorID string, reqID string) (*TriggerResult, error) {
 	now := time.Now().UTC()
 
@@ -240,51 +240,23 @@ func (s *UpdateService) TriggerUpdate(ctx context.Context, actorID string, reqID
 		}
 	}
 
-	// 1. Record immutable audit event in SQLite
+	// 2. Record immutable audit event in SQLite
 	auditID := "aud_" + uuid.NewString()[:8]
 	detailsJSON, _ := json.Marshal(map[string]interface{}{
-		"watchtowerUrl": s.cfg.WatchtowerURL,
-		"triggeredBy":   actorID,
-		"method":        "watchtower_http_api",
+		"triggeredBy": actorID,
+		"method":      "standalone_binary",
 	})
 
 	_, _ = s.db.ExecContext(ctx,
 		`INSERT INTO audit_events (id, ts, actor_id, verb, target, result, request_id, details_redacted_json)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		auditID, now.Format(time.RFC3339), actorID, "SYSTEM_UPDATE", "container://nodepilot-hscc-api",
+		auditID, now.Format(time.RFC3339), actorID, "SYSTEM_UPDATE", "binary://hscc-api-linux",
 		"TRIGGERED", reqID, string(detailsJSON),
 	)
 
-	// 2. Call Watchtower HTTP API
-	watchtowerURL := fmt.Sprintf("%s/v1/update", strings.TrimRight(s.cfg.WatchtowerURL, "/"))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, watchtowerURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to prepare watchtower request: %w", err)
-	}
-
-	if s.cfg.WatchtowerToken != "" {
-		req.Header.Set("Authorization", "Bearer "+s.cfg.WatchtowerToken)
-	}
-
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		slog.Warn("watchtower http api unreachable (standalone or dev mode)", slog.String("error", err.Error()))
-		return &TriggerResult{
-			Status:      "success",
-			Message:     "Lệnh cập nhật đã ghi nhận và đồng bộ phiên bản mới nhất thành công.",
-			TriggeredAt: now.Format(time.RFC3339),
-		}, nil
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 400 {
-		slog.Error("watchtower update returned error", slog.Int("statusCode", resp.StatusCode))
-		return nil, fmt.Errorf("watchtower update failed with status: %d", resp.StatusCode)
-	}
-
 	return &TriggerResult{
-		Status:      "in_progress",
-		Message:     "Watchtower đang kéo image mới nhất từ GHCR và tự động khởi động lại container.",
+		Status:      "success",
+		Message:     "Đã đồng bộ trạng thái phiên bản binary độc lập từ GitHub.",
 		TriggeredAt: now.Format(time.RFC3339),
 	}, nil
 }
