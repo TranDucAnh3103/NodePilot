@@ -31,6 +31,11 @@ type Container struct {
 	CPUPercent       float64       `json:"cpuPercent"`
 	MemoryUsageBytes int64         `json:"memoryUsageBytes"`
 	MemoryLimitBytes int64         `json:"memoryLimitBytes"`
+	NetRxBytes       int64         `json:"netRxBytes"`
+	NetTxBytes       int64         `json:"netTxBytes"`
+	BlockReadBytes   int64         `json:"blockReadBytes"`
+	BlockWriteBytes  int64         `json:"blockWriteBytes"`
+	PIDs             int           `json:"pids"`
 	RestartCount     int           `json:"restartCount"`
 	Created          time.Time     `json:"created"`
 	IsAllowlisted    bool          `json:"isAllowlisted"`
@@ -45,6 +50,10 @@ type ServiceUnit struct {
 	ActiveState    string   `json:"activeState"` // "active", "inactive", "failed"
 	SubState       string   `json:"subState"`    // "running", "exited", "dead"
 	MainPID        int      `json:"mainPid"`
+	MemoryBytes    int64    `json:"memoryBytes"`
+	CPUPercent     float64  `json:"cpuPercent"`
+	CPUSeconds     float64  `json:"cpuSeconds"`
+	TasksCurrent   int      `json:"tasksCurrent"`
 	Category       string   `json:"category"` // "core_protected", "application", "system"
 	IsProtected    bool     `json:"isProtected"`
 	IsAllowlisted  bool     `json:"isAllowlisted"`

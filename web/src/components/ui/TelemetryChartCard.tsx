@@ -38,9 +38,9 @@ export function createPaperChartOption({
     grid: {
       top: showLegend ? 30 : 12,
       right: 12,
-      bottom: 24,
-      left: 48,
-      containLabel: false,
+      bottom: 8,
+      left: 8,
+      containLabel: true,
     },
     tooltip: {
       trigger: 'axis',
@@ -133,6 +133,99 @@ export function createPaperChartOption({
           }
         : {}),
     })),
+  }
+}
+
+export interface PaperBarItem {
+  label: string
+  value: number
+  color: string
+  extra?: string
+}
+
+export function createPaperBarOption({
+  items,
+  valueFormatter,
+  seriesName = 'Giá trị',
+  animate = false,
+}: {
+  items: PaperBarItem[]
+  valueFormatter?: (value: number) => string
+  seriesName?: string
+  animate?: boolean
+}) {
+  const ordered = [...items].reverse()
+  return {
+    animation: animate,
+    animationDuration: 260,
+    backgroundColor: 'transparent',
+    grid: {
+      top: 8,
+      right: 20,
+      bottom: 8,
+      left: 8,
+      containLabel: true,
+    },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      backgroundColor: '#161513',
+      borderColor: '#161513',
+      borderWidth: 1,
+      padding: [8, 10],
+      textStyle: {
+        color: '#f7f5f0',
+        fontFamily: 'JetBrains Mono, monospace',
+        fontSize: 11,
+      },
+      valueFormatter: valueFormatter,
+    },
+    xAxis: {
+      type: 'value',
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: {
+        color: '#636059',
+        fontSize: 10,
+        fontFamily: 'JetBrains Mono, monospace',
+        formatter: valueFormatter,
+      },
+      splitLine: {
+        lineStyle: {
+          color: 'rgba(22, 21, 19, 0.12)',
+          type: 'dashed',
+        },
+      },
+    },
+    yAxis: {
+      type: 'category',
+      data: ordered.map((item) => item.label),
+      axisLine: { lineStyle: { color: 'rgba(22, 21, 19, 0.28)' } },
+      axisTick: { show: false },
+      axisLabel: {
+        color: '#161513',
+        fontSize: 11,
+        fontFamily: 'JetBrains Mono, monospace',
+        width: 150,
+        overflow: 'truncate',
+      },
+    },
+    series: [
+      {
+        name: seriesName,
+        type: 'bar',
+        barMaxWidth: 18,
+        data: ordered.map((item) => ({
+          value: item.value,
+          itemStyle: {
+            color: item.color,
+            borderColor: '#161513',
+            borderWidth: 1.5,
+            borderRadius: [0, 4, 4, 0],
+          },
+        })),
+      },
+    ],
   }
 }
 

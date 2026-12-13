@@ -5,25 +5,35 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"hscc/internal/modules/workloads/domain"
 	"hscc/internal/platform/security"
 )
 
+type cgroupCPUSample struct {
+	usageUsec uint64
+	at        time.Time
+}
+
 type SystemdClient struct {
 	isLinux bool
+	cpuMu   sync.Mutex
+	prevCPU map[string]cgroupCPUSample
 }
 
 func NewSystemdClient() *SystemdClient {
 	return &SystemdClient{
 		isLinux: runtime.GOOS == "linux",
+		prevCPU: make(map[string]cgroupCPUSample),
 	}
 }
 
@@ -32,11 +42,12 @@ func (sc *SystemdClient) ListServices(ctx context.Context) ([]*domain.ServiceUni
 		return sc.getSimulatedServices(), nil
 	}
 
-	// 1. Try systemctl list-units if available in PATH
-	cmd := exec.CommandContext(ctx, "systemctl", "list-units", "--type=service", "--all", "--no-legend", "--no-pager")
+	// 1. Try systemctl list-units --plain so failed units do not shift columns with bullet symbol
+	cmd := exec.CommandContext(ctx, "systemctl", "list-units", "--type=service", "--all", "--plain", "--no-legend", "--no-pager")
 	out, err := cmd.Output()
 	if err == nil && len(out) > 0 {
 		var services []*domain.ServiceUnit
+		now := time.Now()
 		scanner := bufio.NewScanner(bytes.NewReader(out))
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
@@ -65,6 +76,9 @@ func (sc *SystemdClient) ListServices(ctx context.Context) ([]*domain.ServiceUni
 				SubState:    subState,
 				MainPID:     0,
 			}
+			if activeState == "active" {
+				sc.enrichFromCgroup(s, now)
+			}
 			services = append(services, s)
 		}
 		if len(services) > 0 {
@@ -75,11 +89,71 @@ func (sc *SystemdClient) ListServices(ctx context.Context) ([]*domain.ServiceUni
 	// 2. Fallback: Scan host systemd directories (/run/systemd/units, /etc/systemd/system, /lib/systemd/system)
 	hostUnits := sc.scanHostDirectories()
 	if len(hostUnits) > 0 {
+		now := time.Now()
+		for _, u := range hostUnits {
+			if u.ActiveState == "active" {
+				sc.enrichFromCgroup(u, now)
+			}
+		}
 		return hostUnits, nil
 	}
 
 	// 3. Fallback to simulated services
 	return sc.getSimulatedServices(), nil
+}
+
+func (sc *SystemdClient) enrichFromCgroup(unit *domain.ServiceUnit, now time.Time) {
+	cdir := filepath.Join("/sys/fs/cgroup/system.slice", unit.Name)
+	if st, err := os.Stat(cdir); err != nil || !st.IsDir() {
+		return
+	}
+
+	if memB, err := os.ReadFile(filepath.Join(cdir, "memory.current")); err == nil {
+		if v, err := strconv.ParseInt(strings.TrimSpace(string(memB)), 10, 64); err == nil && v >= 0 {
+			unit.MemoryBytes = v
+		}
+	}
+
+	if pidsB, err := os.ReadFile(filepath.Join(cdir, "pids.current")); err == nil {
+		if v, err := strconv.Atoi(strings.TrimSpace(string(pidsB))); err == nil && v >= 0 {
+			unit.TasksCurrent = v
+		}
+	}
+
+	if procsB, err := os.ReadFile(filepath.Join(cdir, "cgroup.procs")); err == nil {
+		for _, line := range strings.Split(string(procsB), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			if pid, err := strconv.Atoi(line); err == nil && pid > 0 {
+				unit.MainPID = pid
+				break
+			}
+		}
+	}
+
+	if cpuB, err := os.ReadFile(filepath.Join(cdir, "cpu.stat")); err == nil {
+		for _, line := range strings.Split(string(cpuB), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 2 && fields[0] == "usage_usec" {
+				if usec, err := strconv.ParseUint(fields[1], 10, 64); err == nil {
+					unit.CPUSeconds = math.Round((float64(usec)/1e6)*100) / 100
+					sc.cpuMu.Lock()
+					if prev, ok := sc.prevCPU[unit.Name]; ok && usec >= prev.usageUsec {
+						dt := now.Sub(prev.at).Seconds()
+						if dt > 0.2 {
+							pct := ((float64(usec-prev.usageUsec) / 1e6) / dt) * 100.0
+							unit.CPUPercent = math.Round(pct*100) / 100
+						}
+					}
+					sc.prevCPU[unit.Name] = cgroupCPUSample{usageUsec: usec, at: now}
+					sc.cpuMu.Unlock()
+				}
+				break
+			}
+		}
+	}
 }
 
 func (sc *SystemdClient) scanHostDirectories() []*domain.ServiceUnit {

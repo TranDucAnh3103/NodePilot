@@ -57,11 +57,13 @@ function toLiveSample(snap: HostSnapshot): LiveTelemetrySample {
   const networks = snap.networks || []
   const rxBytesPerSec = networks.reduce((acc, n) => acc + (n.rxBytesPerSec || 0), 0)
   const txBytesPerSec = networks.reduce((acc, n) => acc + (n.txBytesPerSec || 0), 0)
+  const tsNic = networks.find((n) => n.name === 'tailscale0')
 
   return {
     time,
     ts: snap.capturedAt,
     cpuPercent: snap.cpu?.usagePercent ?? 0,
+    cpuFreqMHz: snap.cpu?.freqMHz,
     perCoreUsage: snap.cpu?.perCoreUsage,
     memUsedBytes: snap.memory?.usedBytes || 0,
     memCachedBytes: snap.memory?.cachedBytes || 0,
@@ -72,12 +74,20 @@ function toLiveSample(snap: HostSnapshot): LiveTelemetrySample {
     diskUsedBytes: primaryDisk?.usedBytes || 0,
     diskTotalBytes: primaryDisk?.totalBytes || 0,
     diskUsedPercent: primaryDisk?.usedPercent || 0,
+    diskReadBytesPerSec: snap.diskIO?.readBytesPerSec || 0,
+    diskWriteBytesPerSec: snap.diskIO?.writeBytesPerSec || 0,
+    diskReadIops: snap.diskIO?.readIops || 0,
+    diskWriteIops: snap.diskIO?.writeIops || 0,
     rxBytesPerSec,
     txBytesPerSec,
+    tailscaleRxBytesPerSec: tsNic?.rxBytesPerSec || 0,
+    tailscaleTxBytesPerSec: tsNic?.txBytesPerSec || 0,
     load1: snap.cpu?.load1 ?? 0,
     load5: snap.cpu?.load5 ?? 0,
     load15: snap.cpu?.load15 ?? 0,
     tempCelsius: snap.temperature?.supported ? snap.temperature.celsius : null,
+    tempMaxCelsius: snap.temperature?.supported ? snap.temperature.maxCelsius ?? null : null,
+    powerWatts: snap.power?.supported ? snap.power.watts : null,
   }
 }
 
@@ -148,6 +158,15 @@ export function App() {
     }
   }
 
+  const refreshTailscale = useCallback(async () => {
+    try {
+      const ts = await getTailscaleInfo()
+      setTailscale(ts)
+    } catch {
+      // ignore transient tailscale errors
+    }
+  }, [])
+
   useEffect(() => {
     if (!currentUser) return
 
@@ -155,9 +174,7 @@ export function App() {
     getAlerts()
       .then((res) => setActiveAlerts(res.active || []))
       .catch(() => {})
-    getTailscaleInfo()
-      .then((ts) => setTailscale(ts))
-      .catch(() => {})
+    refreshTailscale()
     getHistory()
       .then((snaps) => {
         if (snaps && snaps.length > 0) {
@@ -167,7 +184,17 @@ export function App() {
         }
       })
       .catch(() => {})
-  }, [currentUser])
+
+    const tsTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        refreshTailscale()
+      }
+    }, 30000)
+
+    return () => {
+      clearInterval(tsTimer)
+    }
+  }, [currentUser, refreshTailscale])
 
   useEffect(() => {
     if (!currentUser) {
@@ -397,6 +424,7 @@ export function App() {
                         isStale={isStale}
                         currentUser={currentUser}
                         onNavigate={handleTabChange}
+                        onRefreshTailscale={refreshTailscale}
                       />
                     )}
                     {currentTab === 'terminal' && <TerminalView currentUser={currentUser} />}

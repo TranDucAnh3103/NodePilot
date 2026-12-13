@@ -297,10 +297,11 @@ type metricValue struct {
 }
 
 func valuesFromSnapshot(s *domain.HostSnapshot) []metricValue {
-	out := make([]metricValue, 0, 8+len(s.Disks))
+	out := make([]metricValue, 0, 14+len(s.Disks))
 	if s.CPU.UsagePercent != nil {
 		out = append(out, metricValue{"cpu.usage", "host", "percent", *s.CPU.UsagePercent})
 	}
+	out = append(out, metricValue{"load.1", "host", "load", s.CPU.Load1})
 	if s.Memory.TotalBytes > 0 {
 		out = append(out, metricValue{"mem.used", "host", "percent", s.Memory.UsedPercent})
 		avail := float64(s.Memory.AvailableBytes) / float64(s.Memory.TotalBytes) * 100
@@ -312,14 +313,27 @@ func valuesFromSnapshot(s *domain.HostSnapshot) []metricValue {
 	for _, d := range s.Disks {
 		out = append(out, metricValue{"disk.used", d.Mountpoint, "percent", d.UsedPercent})
 	}
+	out = append(out,
+		metricValue{"disk.read", "all", "bytes_per_sec", s.DiskIO.ReadBytesPerSec},
+		metricValue{"disk.write", "all", "bytes_per_sec", s.DiskIO.WriteBytesPerSec},
+	)
 	var rx, tx float64
 	for _, n := range s.Networks {
 		rx += n.RxBytesPerSec
 		tx += n.TxBytesPerSec
+		if n.Name == "tailscale0" {
+			out = append(out,
+				metricValue{"net.rx", "tailscale0", "bytes_per_sec", n.RxBytesPerSec},
+				metricValue{"net.tx", "tailscale0", "bytes_per_sec", n.TxBytesPerSec},
+			)
+		}
 	}
 	out = append(out, metricValue{"net.rx", "all", "bytes_per_sec", rx}, metricValue{"net.tx", "all", "bytes_per_sec", tx})
 	if s.Temperature.Supported && s.Temperature.Celsius != nil {
 		out = append(out, metricValue{"temp", "host", "celsius", *s.Temperature.Celsius})
+	}
+	if s.Power.Supported {
+		out = append(out, metricValue{"power.watts", "host", "watts", s.Power.Watts})
 	}
 	return out
 }

@@ -27,6 +27,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ currentUser }) => {
   const [actionError, setActionError] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState('')
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'core_protected' | 'application' | 'system'>('all')
+  const [sortBy, setSortBy] = useState<'mem' | 'cpu' | 'name'>('mem')
   const [currentPage, setCurrentPage] = useState<number>(1)
   const pageSize = 12
 
@@ -61,14 +62,27 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ currentUser }) => {
   const isRoot = isUserRoot(currentUser)
   const canEdit = canUserEditTab(currentUser, 'services')
 
-  const filteredServices = services.filter((s) => {
-    const q = searchTerm.toLowerCase()
-    const matchesSearch =
-      s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q)
-    if (!matchesSearch) return false
-    if (categoryFilter !== 'all' && s.category !== categoryFilter) return false
-    return true
-  })
+  const filteredServices = services
+    .filter((s) => {
+      const q = searchTerm.toLowerCase()
+      const matchesSearch =
+        s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q)
+      if (!matchesSearch) return false
+      if (categoryFilter !== 'all' && s.category !== categoryFilter) return false
+      return true
+    })
+    .sort((a, b) => {
+      if (sortBy === 'mem') return (b.memoryBytes || 0) - (a.memoryBytes || 0)
+      if (sortBy === 'cpu') return (b.cpuPercent || 0) - (a.cpuPercent || 0)
+      return a.name.localeCompare(b.name)
+    })
+
+  const formatBytes = (bytes: number) => {
+    if (!bytes || bytes <= 0) return '—'
+    const units = ['B', 'KiB', 'MiB', 'GiB']
+    const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
+    return `${(bytes / Math.pow(1024, i)).toFixed(1)} ${units[i]}`
+  }
 
   const handleActionClick = (service: ServiceUnit, action: 'start' | 'stop' | 'restart') => {
     setActionError(null)
@@ -97,7 +111,11 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ currentUser }) => {
     }
   }
 
-  const activeCount = services.filter((s) => s.activeState === 'active').length
+  const activeServices = services.filter((s) => s.activeState === 'active')
+  const activeCount = activeServices.length
+  const totalServiceRam = activeServices
+    .filter((s) => s.name !== 'docker.service' && s.name !== 'containerd.service')
+    .reduce((acc, s) => acc + (s.memoryBytes || 0), 0)
   const pageItems = filteredServices.slice((currentPage - 1) * pageSize, currentPage * pageSize)
 
   return (
@@ -108,7 +126,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ currentUser }) => {
         actions={
           <>
             <StatusBadge tone="green" icon="ok" label={`${activeCount} Hoạt động`} />
-            <StatusBadge tone="neutral" icon="none" label={`${services.length} Tổng`} />
+            <StatusBadge tone="blue" icon="none" label={`RAM ${formatBytes(totalServiceRam)}`} />
             <button
               type="button"
               onClick={fetchServicesList}
@@ -168,6 +186,16 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ currentUser }) => {
               {f.label}
             </button>
           ))}
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as 'mem' | 'cpu' | 'name')}
+            aria-label="Sắp xếp Systemd services"
+            className="np-select w-auto min-h-9 py-1 text-xs font-semibold"
+          >
+            <option value="mem">Sắp xếp: RAM giảm dần</option>
+            <option value="cpu">Sắp xếp: CPU giảm dần</option>
+            <option value="name">Sắp xếp: Tên A-Z</option>
+          </select>
         </div>
       </div>
 
@@ -203,6 +231,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ currentUser }) => {
               <tr>
                 <th>Unit & Mô tả</th>
                 <th>PID</th>
+                <th>RAM / CPU</th>
                 <th>Trạng thái</th>
                 <th>Quyền Guardrail</th>
                 <th className="text-right">Thao tác</th>
@@ -232,6 +261,20 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ currentUser }) => {
                       <span className="font-mono text-xs tabular-nums text-[var(--muted)]">
                         {service.mainPid > 0 ? service.mainPid : '—'}
                       </span>
+                    </td>
+
+                    <td data-label="RAM / CPU">
+                      {(service.memoryBytes || 0) > 0 || (service.cpuPercent || 0) > 0 ? (
+                        <div className="font-mono text-xs tabular-nums text-[var(--ink)]">
+                          <div className="font-bold">RAM: {formatBytes(service.memoryBytes || 0)}</div>
+                          <div className="text-[11px] text-[var(--muted)]">
+                            CPU: {(service.cpuPercent || 0).toFixed(2)}%
+                            {service.tasksCurrent ? ` · ${service.tasksCurrent} tasks` : ''}
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="font-mono text-xs text-[var(--muted)]">—</span>
+                      )}
                     </td>
 
                     <td data-label="Trạng thái">

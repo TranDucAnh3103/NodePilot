@@ -1,13 +1,17 @@
 package transport
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -23,6 +27,10 @@ type SystemHandler struct {
 	procCollector *systemInfra.ProcessCollector
 	historyStore  *telemetry.HistoryStore
 	alertsEngine  *alerts.Engine
+
+	tsMu    sync.Mutex
+	tsCache *TailscaleInfo
+	tsAt    time.Time
 }
 
 func NewSystemHandler(
@@ -329,76 +337,95 @@ func (h *SystemHandler) History(c fiber.Ctx) error {
 type TailscalePeer struct {
 	IP       string `json:"ip"`
 	Hostname string `json:"hostname"`
+	DNSName  string `json:"dnsName,omitempty"`
 	User     string `json:"user"`
 	OS       string `json:"os"`
 	Status   string `json:"status"`
+	Online   bool   `json:"online"`
+	Direct   bool   `json:"direct"`
+	Relay    string `json:"relay,omitempty"`
+	CurAddr  string `json:"curAddr,omitempty"`
+	RxBytes  int64  `json:"rxBytes"`
+	TxBytes  int64  `json:"txBytes"`
+	LastSeen string `json:"lastSeen,omitempty"`
 }
 
 type TailscaleInfo struct {
-	Connected   bool            `json:"connected"`
-	IP          string          `json:"ip"`
-	Hostname    string          `json:"hostname"`
-	Peers       []TailscalePeer `json:"peers"`
-	ActivePeers int             `json:"activePeers"`
-	RawStatus   string          `json:"rawStatus,omitempty"`
+	Connected        bool            `json:"connected"`
+	BackendState     string          `json:"backendState,omitempty"`
+	Version          string          `json:"version,omitempty"`
+	IP               string          `json:"ip"`
+	IPv6             string          `json:"ipv6,omitempty"`
+	Hostname         string          `json:"hostname"`
+	DNSName          string          `json:"dnsName,omitempty"`
+	Relay            string          `json:"relay,omitempty"`
+	Peers            []TailscalePeer `json:"peers"`
+	ActivePeers      int             `json:"activePeers"`
+	TotalPeers       int             `json:"totalPeers"`
+	TailscaleRxPerSec float64        `json:"tailscaleRxPerSec"`
+	TailscaleTxPerSec float64        `json:"tailscaleTxPerSec"`
+	TailscaleRxTotal  uint64         `json:"tailscaleRxTotal"`
+	TailscaleTxTotal  uint64         `json:"tailscaleTxTotal"`
+	RawStatus        string          `json:"rawStatus,omitempty"`
+}
+
+type rawTailscaleStatus struct {
+	Version      string   `json:"Version"`
+	BackendState string   `json:"BackendState"`
+	TailscaleIPs []string `json:"TailscaleIPs"`
+	Self         struct {
+		HostName     string   `json:"HostName"`
+		DNSName      string   `json:"DNSName"`
+		OS           string   `json:"OS"`
+		TailscaleIPs []string `json:"TailscaleIPs"`
+		Relay        string   `json:"Relay"`
+		Online       bool     `json:"Online"`
+	} `json:"Self"`
+	Peer map[string]struct {
+		HostName     string   `json:"HostName"`
+		DNSName      string   `json:"DNSName"`
+		OS           string   `json:"OS"`
+		UserID       int64    `json:"UserID"`
+		TailscaleIPs []string `json:"TailscaleIPs"`
+		Relay        string   `json:"Relay"`
+		CurAddr      string   `json:"CurAddr"`
+		RxBytes      int64    `json:"RxBytes"`
+		TxBytes      int64    `json:"TxBytes"`
+		Online       bool     `json:"Online"`
+		LastSeen     string   `json:"LastSeen"`
+	} `json:"Peer"`
+	User map[string]struct {
+		LoginName   string `json:"LoginName"`
+		DisplayName string `json:"DisplayName"`
+	} `json:"User"`
 }
 
 func (h *SystemHandler) Tailscale(c fiber.Ctx) error {
-	info := TailscaleInfo{
-		Connected: false,
-		IP:        "",
-		Hostname:  "",
-		Peers:     []TailscalePeer{},
+	h.tsMu.Lock()
+	var info TailscaleInfo
+	if h.tsCache != nil && time.Since(h.tsAt) < 10*time.Second {
+		info = *h.tsCache
+		h.tsMu.Unlock()
+	} else {
+		h.tsMu.Unlock()
+		info = h.probeTailscale(c.Context())
+		h.tsMu.Lock()
+		copied := info
+		h.tsCache = &copied
+		h.tsAt = time.Now()
+		h.tsMu.Unlock()
 	}
 
-	outBytes, err := exec.Command("tailscale", "status").CombinedOutput()
-	if err != nil {
-		outBytes, _ = exec.Command("sudo", "-n", "tailscale", "status").CombinedOutput()
-	}
-
-	out := string(outBytes)
-	info.RawStatus = out
-
-	lines := strings.Split(out, "\n")
-	for i, l := range lines {
-		l = strings.TrimSpace(l)
-		if l == "" {
-			continue
-		}
-		fields := strings.Fields(l)
-		if len(fields) >= 4 {
-			ip := fields[0]
-			name := fields[1]
-			user := fields[2]
-			osName := fields[3]
-			statusStr := ""
-			if len(fields) > 4 {
-				statusStr = strings.Join(fields[4:], " ")
+	// Always attach fresh live tailscale0 counters from telemetry snapshot
+	if nets, err := h.telemetrySvc.GetNetworks(); err == nil {
+		for _, n := range nets {
+			if n.Name == "tailscale0" {
+				info.TailscaleRxPerSec = n.RxBytesPerSec
+				info.TailscaleTxPerSec = n.TxBytesPerSec
+				info.TailscaleRxTotal = n.RxBytes
+				info.TailscaleTxTotal = n.TxBytes
+				break
 			}
-
-			if i == 0 || statusStr == "-" {
-				info.Connected = true
-				info.IP = ip
-				info.Hostname = name
-			} else {
-				info.Peers = append(info.Peers, TailscalePeer{
-					IP:       ip,
-					Hostname: name,
-					User:     user,
-					OS:       osName,
-					Status:   statusStr,
-				})
-			}
-		}
-	}
-	info.ActivePeers = len(info.Peers)
-
-	// If tailscale status was empty, check tailscale ip -4
-	if info.IP == "" {
-		ipBytes, err := exec.Command("tailscale", "ip", "-4").CombinedOutput()
-		if err == nil && len(ipBytes) > 0 {
-			info.IP = strings.TrimSpace(string(ipBytes))
-			info.Connected = true
 		}
 	}
 
@@ -406,6 +433,114 @@ func (h *SystemHandler) Tailscale(c fiber.Ctx) error {
 		"data":  info,
 		"error": nil,
 	})
+}
+
+func (h *SystemHandler) probeTailscale(parentCtx context.Context) TailscaleInfo {
+	info := TailscaleInfo{
+		Peers: []TailscalePeer{},
+	}
+
+	ctx, cancel := context.WithTimeout(parentCtx, 3*time.Second)
+	defer cancel()
+
+	outBytes, err := exec.CommandContext(ctx, "tailscale", "status", "--json").CombinedOutput()
+	if err != nil {
+		outBytes, err = exec.CommandContext(ctx, "sudo", "-n", "tailscale", "status", "--json").CombinedOutput()
+	}
+
+	if err == nil && len(outBytes) > 0 {
+		var raw rawTailscaleStatus
+		if jsonErr := json.Unmarshal(outBytes, &raw); jsonErr == nil && (raw.BackendState != "" || raw.Self.HostName != "") {
+			info.BackendState = raw.BackendState
+			info.Version = raw.Version
+			info.Connected = strings.EqualFold(raw.BackendState, "Running")
+			info.Hostname = raw.Self.HostName
+			info.DNSName = strings.TrimSuffix(raw.Self.DNSName, ".")
+			info.Relay = raw.Self.Relay
+
+			ips := raw.Self.TailscaleIPs
+			if len(ips) == 0 {
+				ips = raw.TailscaleIPs
+			}
+			for _, ip := range ips {
+				if strings.Contains(ip, ":") {
+					if info.IPv6 == "" {
+						info.IPv6 = ip
+					}
+				} else if info.IP == "" {
+					info.IP = ip
+				}
+			}
+
+			for _, p := range raw.Peer {
+				var ipv4 string
+				for _, pip := range p.TailscaleIPs {
+					if !strings.Contains(pip, ":") {
+						ipv4 = pip
+						break
+					}
+				}
+				if ipv4 == "" && len(p.TailscaleIPs) > 0 {
+					ipv4 = p.TailscaleIPs[0]
+				}
+				userLabel := ""
+				if u, ok := raw.User[strconv.FormatInt(p.UserID, 10)]; ok {
+					userLabel = u.LoginName
+					if userLabel == "" {
+						userLabel = u.DisplayName
+					}
+				}
+				direct := p.CurAddr != ""
+				connMode := "offline"
+				if p.Online {
+					if direct {
+						connMode = "active; direct " + p.CurAddr
+					} else if p.Relay != "" {
+						connMode = "active; relay " + p.Relay
+					} else {
+						connMode = "active"
+					}
+					info.ActivePeers++
+				} else if p.Relay != "" {
+					connMode = "offline; relay " + p.Relay
+				}
+
+				info.Peers = append(info.Peers, TailscalePeer{
+					IP:       ipv4,
+					Hostname: p.HostName,
+					DNSName:  strings.TrimSuffix(p.DNSName, "."),
+					User:     userLabel,
+					OS:       p.OS,
+					Status:   connMode,
+					Online:   p.Online,
+					Direct:   direct,
+					Relay:    p.Relay,
+					CurAddr:  p.CurAddr,
+					RxBytes:  p.RxBytes,
+					TxBytes:  p.TxBytes,
+					LastSeen: p.LastSeen,
+				})
+			}
+
+			sort.Slice(info.Peers, func(i, j int) bool {
+				if info.Peers[i].Online != info.Peers[j].Online {
+					return info.Peers[i].Online
+				}
+				return info.Peers[i].Hostname < info.Peers[j].Hostname
+			})
+			info.TotalPeers = len(info.Peers)
+			return info
+		}
+	}
+
+	// Fallback if tailscale --json isn't supported or failed
+	ipBytes, ipErr := exec.CommandContext(ctx, "tailscale", "ip", "-4").CombinedOutput()
+	if ipErr == nil && len(ipBytes) > 0 {
+		info.IP = strings.TrimSpace(string(ipBytes))
+		info.Connected = true
+		info.BackendState = "Running"
+	}
+	return info
 }
 
 func (h *SystemHandler) ServerInfo(c fiber.Ctx) error {

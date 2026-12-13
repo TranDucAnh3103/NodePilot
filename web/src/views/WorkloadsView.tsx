@@ -28,6 +28,7 @@ export const WorkloadsView: React.FC<WorkloadsViewProps> = ({ currentUser }) => 
   const [actionError, setActionError] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState('')
   const [filterMode, setFilterMode] = useState<'all' | 'running' | 'allowlisted'>('all')
+  const [sortBy, setSortBy] = useState<'mem' | 'cpu' | 'name'>('mem')
   const [currentPage, setCurrentPage] = useState<number>(1)
   const pageSize = 12
 
@@ -62,18 +63,24 @@ export const WorkloadsView: React.FC<WorkloadsViewProps> = ({ currentUser }) => 
   const isRoot = isUserRoot(currentUser)
   const canEdit = canUserEditTab(currentUser, 'docker')
 
-  const filteredContainers = containers.filter((c) => {
-    const q = searchTerm.toLowerCase()
-    const matchesSearch =
-      c.name.toLowerCase().includes(q) ||
-      c.image.toLowerCase().includes(q) ||
-      c.id.toLowerCase().includes(q)
+  const filteredContainers = containers
+    .filter((c) => {
+      const q = searchTerm.toLowerCase()
+      const matchesSearch =
+        c.name.toLowerCase().includes(q) ||
+        c.image.toLowerCase().includes(q) ||
+        c.id.toLowerCase().includes(q)
 
-    if (!matchesSearch) return false
-    if (filterMode === 'running') return c.state === 'running'
-    if (filterMode === 'allowlisted') return canEdit && c.isAllowlisted && !c.isProtected
-    return true
-  })
+      if (!matchesSearch) return false
+      if (filterMode === 'running') return c.state === 'running'
+      if (filterMode === 'allowlisted') return canEdit && c.isAllowlisted && !c.isProtected
+      return true
+    })
+    .sort((a, b) => {
+      if (sortBy === 'mem') return (b.memoryUsageBytes || 0) - (a.memoryUsageBytes || 0)
+      if (sortBy === 'cpu') return (b.cpuPercent || 0) - (a.cpuPercent || 0)
+      return a.name.localeCompare(b.name)
+    })
 
   const handleActionClick = (
     container: Container,
@@ -114,7 +121,10 @@ export const WorkloadsView: React.FC<WorkloadsViewProps> = ({ currentUser }) => 
     return `${(bytes / Math.pow(1024, i)).toFixed(1)} ${units[i]}`
   }
 
-  const runningCount = containers.filter((c) => c.state === 'running').length
+  const runningContainers = containers.filter((c) => c.state === 'running')
+  const runningCount = runningContainers.length
+  const totalDockerRam = runningContainers.reduce((acc, c) => acc + (c.memoryUsageBytes || 0), 0)
+  const totalDockerCpu = runningContainers.reduce((acc, c) => acc + (c.cpuPercent || 0), 0)
   const pageItems = filteredContainers.slice((currentPage - 1) * pageSize, currentPage * pageSize)
 
   return (
@@ -125,7 +135,11 @@ export const WorkloadsView: React.FC<WorkloadsViewProps> = ({ currentUser }) => 
         actions={
           <>
             <StatusBadge tone="green" icon="ok" label={`${runningCount} Đang chạy`} />
-            <StatusBadge tone="neutral" icon="none" label={`${containers.length} Tổng`} />
+            <StatusBadge
+              tone="blue"
+              icon="none"
+              label={`RAM ${formatBytes(totalDockerRam)} · CPU ${totalDockerCpu.toFixed(1)}%`}
+            />
             <button
               type="button"
               onClick={fetchWorkloads}
@@ -184,6 +198,16 @@ export const WorkloadsView: React.FC<WorkloadsViewProps> = ({ currentUser }) => 
               {f.label}
             </button>
           ))}
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as 'mem' | 'cpu' | 'name')}
+            aria-label="Sắp xếp Docker containers"
+            className="np-select w-auto min-h-9 py-1 text-xs font-semibold"
+          >
+            <option value="mem">Sắp xếp: RAM giảm dần</option>
+            <option value="cpu">Sắp xếp: CPU giảm dần</option>
+            <option value="name">Sắp xếp: Tên A-Z</option>
+          </select>
         </div>
       </div>
 
@@ -272,11 +296,20 @@ export const WorkloadsView: React.FC<WorkloadsViewProps> = ({ currentUser }) => 
 
                     <td data-label="CPU / RAM">
                       {isRunning ? (
-                        <div className="font-mono text-xs tabular-nums text-[var(--ink)]">
-                          <div>CPU: {container.cpuPercent.toFixed(1)}%</div>
-                          <div className="text-[var(--muted)]">
+                        <div className="font-mono text-xs tabular-nums text-[var(--ink)] space-y-0.5">
+                          <div>CPU: {container.cpuPercent.toFixed(2)}%</div>
+                          <div>
                             RAM: {formatBytes(container.memoryUsageBytes)}
+                            {container.memoryLimitBytes > 0
+                              ? ` / ${formatBytes(container.memoryLimitBytes)}`
+                              : ''}
                           </div>
+                          {(container.netRxBytes || container.netTxBytes) ? (
+                            <div className="text-[11px] text-[var(--muted)]">
+                              Net: {formatBytes(container.netRxBytes || 0)} / {formatBytes(container.netTxBytes || 0)}
+                              {container.pids ? ` · ${container.pids} PIDs` : ''}
+                            </div>
+                          ) : null}
                         </div>
                       ) : (
                         <span className="font-mono text-xs text-[var(--muted)]">—</span>

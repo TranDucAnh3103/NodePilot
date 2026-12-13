@@ -86,6 +86,7 @@ func main() {
 
 	// 8. Initialize Demand-Driven Telemetry Collector
 	collector := systemInfra.NewSystemCollector()
+	collector.SetPowerModel(cfg.PowerIdleWatts, cfg.PowerMaxWatts, cfg.ElectricityVndPerKWh)
 	telemetrySvc := telemetry.NewTelemetryService(collector, 120, cfg.MaxWSClients)
 	telemetrySvc.SetPowerPolicy(
 		time.Duration(cfg.IdleCollectIntervalS)*time.Second,
