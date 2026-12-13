@@ -85,3 +85,65 @@ func TestRingBuffer_ThreadSafety(t *testing.T) {
 		<-done
 	}
 }
+
+func TestValuesFromSnapshot_ExtendedMetrics(t *testing.T) {
+	cpuVal := 32.5
+	tempVal := 59.5
+	snap := &domain.HostSnapshot{
+		CapturedAt: time.Now().UTC(),
+		CPU: domain.CPUMetrics{
+			UsagePercent: &cpuVal,
+			Load1:        0.42,
+		},
+		Memory: domain.MemoryMetrics{
+			TotalBytes:     4 * 1024 * 1024 * 1024,
+			AvailableBytes: 2 * 1024 * 1024 * 1024,
+			UsedPercent:    50.0,
+		},
+		DiskIO: domain.DiskIOMetrics{
+			ReadBytesPerSec:  102400,
+			WriteBytesPerSec: 204800,
+		},
+		Networks: []domain.NetworkInterface{
+			{Name: "wlp2s0", RxBytesPerSec: 1000, TxBytesPerSec: 500},
+			{Name: "tailscale0", RxBytesPerSec: 300, TxBytesPerSec: 200},
+		},
+		Temperature: domain.TemperatureInfo{
+			Supported: true,
+			Celsius:   &tempVal,
+		},
+		Power: domain.PowerInfo{
+			Supported: true,
+			Watts:     18.4,
+		},
+	}
+
+	vals := valuesFromSnapshot(snap)
+	found := make(map[string]float64)
+	for _, v := range vals {
+		found[v.metric+"|"+v.scope] = v.value
+	}
+
+	checks := map[string]float64{
+		"cpu.usage|host":       32.5,
+		"load.1|host":          0.42,
+		"disk.read|all":        102400,
+		"disk.write|all":       204800,
+		"net.rx|tailscale0":    300,
+		"net.tx|tailscale0":    200,
+		"net.rx|all":           1300,
+		"net.tx|all":           700,
+		"temp|host":            59.5,
+		"power.watts|host":     18.4,
+	}
+	for k, want := range checks {
+		got, ok := found[k]
+		if !ok {
+			t.Errorf("missing metric %s from valuesFromSnapshot", k)
+			continue
+		}
+		if got != want {
+			t.Errorf("metric %s = %v, want %v", k, got, want)
+		}
+	}
+}

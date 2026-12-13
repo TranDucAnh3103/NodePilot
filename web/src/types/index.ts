@@ -38,6 +38,7 @@ export interface HostInfo {
 export interface CPUMetrics {
   usagePercent: number | null
   cores: number
+  freqMHz?: number
   load1: number
   load5: number
   load15: number
@@ -66,6 +67,15 @@ export interface DiskPartition {
   usedPercent: number
 }
 
+export interface DiskIOMetrics {
+  readBytesPerSec: number
+  writeBytesPerSec: number
+  readIops: number
+  writeIops: number
+  totalReadBytes: number
+  totalWriteBytes: number
+}
+
 export interface NetworkInterface {
   name: string
   isUp: boolean
@@ -75,9 +85,32 @@ export interface NetworkInterface {
   txBytesPerSec: number
 }
 
+export interface TempSensor {
+  label: string
+  celsius: number
+  high?: number | null
+  critical?: number | null
+}
+
 export interface TemperatureInfo {
   supported: boolean
   celsius: number | null
+  maxCelsius?: number | null
+  sensors?: TempSensor[]
+}
+
+export interface PowerInfo {
+  supported: boolean
+  source: 'rapl' | 'battery' | 'estimated' | string
+  acOnline: boolean
+  batteryPercent?: number | null
+  watts: number
+  idleWatts: number
+  maxWatts: number
+  dailyKWh: number
+  monthlyKWh: number
+  monthlyCostVnd: number
+  tariffVndPerKWh: number
 }
 
 export interface HostSnapshot {
@@ -86,8 +119,10 @@ export interface HostSnapshot {
   cpu: CPUMetrics
   memory: MemoryMetrics
   disks: DiskPartition[]
+  diskIO?: DiskIOMetrics
   networks: NetworkInterface[]
   temperature: TemperatureInfo
+  power?: PowerInfo
   stale?: boolean
 }
 
@@ -138,6 +173,11 @@ export interface Container {
   cpuPercent: number
   memoryUsageBytes: number
   memoryLimitBytes: number
+  netRxBytes?: number
+  netTxBytes?: number
+  blockReadBytes?: number
+  blockWriteBytes?: number
+  pids?: number
   restartCount: number
   created: string
   isAllowlisted: boolean
@@ -152,6 +192,10 @@ export interface ServiceUnit {
   activeState: 'active' | 'inactive' | 'failed' | string
   subState: string
   mainPid: number
+  memoryBytes?: number
+  cpuPercent?: number
+  cpuSeconds?: number
+  tasksCurrent?: number
   category: 'core_protected' | 'application' | 'system' | string
   isProtected: boolean
   isAllowlisted: boolean
@@ -274,17 +318,35 @@ export interface NginxStatus {
 export interface TailscalePeer {
   ip: string
   hostname: string
+  dnsName?: string
   user: string
   os: string
   status: string
+  online?: boolean
+  direct?: boolean
+  relay?: string
+  curAddr?: string
+  rxBytes?: number
+  txBytes?: number
+  lastSeen?: string
 }
 
 export interface TailscaleInfo {
   connected: boolean
+  backendState?: string
+  version?: string
   ip: string
+  ipv6?: string
   hostname: string
+  dnsName?: string
+  relay?: string
   peers: TailscalePeer[]
   activePeers: number
+  totalPeers?: number
+  tailscaleRxPerSec?: number
+  tailscaleTxPerSec?: number
+  tailscaleRxTotal?: number
+  tailscaleTxTotal?: number
   rawStatus?: string
 }
 
@@ -335,6 +397,7 @@ export interface LiveTelemetrySample {
   time: string
   ts: string
   cpuPercent: number
+  cpuFreqMHz?: number
   perCoreUsage?: number[]
   memUsedBytes: number
   memCachedBytes: number
@@ -345,10 +408,18 @@ export interface LiveTelemetrySample {
   diskUsedBytes: number
   diskTotalBytes: number
   diskUsedPercent: number
+  diskReadBytesPerSec: number
+  diskWriteBytesPerSec: number
+  diskReadIops: number
+  diskWriteIops: number
   rxBytesPerSec: number
   txBytesPerSec: number
+  tailscaleRxBytesPerSec: number
+  tailscaleTxBytesPerSec: number
   load1: number
   load5: number
   load15: number
   tempCelsius: number | null
+  tempMaxCelsius?: number | null
+  powerWatts?: number | null
 }

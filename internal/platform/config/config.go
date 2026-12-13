@@ -54,6 +54,11 @@ type Config struct {
 	CFAccessTeamDomain    string
 	CFAccessAUD           string
 	CFAccessAllowedEmails []string
+
+	// --- Power & Energy Estimation ---
+	PowerIdleWatts       float64
+	PowerMaxWatts        float64
+	ElectricityVndPerKWh int64
 }
 
 var GitCommit = "dev"
@@ -166,6 +171,9 @@ func LoadConfig() *Config {
 		CFAccessTeamDomain:    getEnv("HSCC_CF_ACCESS_TEAM_DOMAIN", ""),
 		CFAccessAUD:           getEnv("HSCC_CF_ACCESS_AUD", ""),
 		CFAccessAllowedEmails: cfAllowEmails,
+		PowerIdleWatts:        getFloat("HSCC_POWER_IDLE_W", 12.0, 1.0),
+		PowerMaxWatts:         getFloat("HSCC_POWER_MAX_W", 40.0, 2.0),
+		ElectricityVndPerKWh:  int64(getInt("HSCC_ELECTRICITY_VND_KWH", 3000, 100)),
 	}
 }
 
@@ -203,6 +211,14 @@ func getInt(key string, fallback, min int) int {
 func getBool(key string, fallback bool) bool {
 	v, err := strconv.ParseBool(os.Getenv(key))
 	if err != nil {
+		return fallback
+	}
+	return v
+}
+
+func getFloat(key string, fallback, min float64) float64 {
+	v, err := strconv.ParseFloat(os.Getenv(key), 64)
+	if err != nil || v < min {
 		return fallback
 	}
 	return v

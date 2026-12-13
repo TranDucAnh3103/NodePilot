@@ -5,20 +5,39 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"hscc/internal/modules/workloads/domain"
 	"hscc/internal/platform/security"
 )
 
+type containerStatSnapshot struct {
+	CPUPercent       float64
+	MemoryUsageBytes int64
+	MemoryLimitBytes int64
+	NetRxBytes       int64
+	NetTxBytes       int64
+	BlockReadBytes   int64
+	BlockWriteBytes  int64
+	PIDs             int
+}
+
+const dockerStatsCacheTTL = 8 * time.Second
+
 type DockerClient struct {
-	httpClient *http.Client
-	socketPath string
+	httpClient  *http.Client
+	socketPath  string
 	isSimulated bool
+
+	statsMu    sync.Mutex
+	statsCache map[string]containerStatSnapshot
+	statsAt    time.Time
 }
 
 func NewDockerClient(socketPath string) *DockerClient {
@@ -48,6 +67,7 @@ func NewDockerClient(socketPath string) *DockerClient {
 	dc := &DockerClient{
 		httpClient: client,
 		socketPath: socketPath,
+		statsCache: make(map[string]containerStatSnapshot),
 	}
 
 	// Test if real docker engine responds
@@ -139,22 +159,206 @@ func (dc *DockerClient) ListContainers(ctx context.Context) ([]*domain.Container
 		}
 
 		c := &domain.Container{
-			ID:               r.ID[:min(12, len(r.ID))],
-			Name:             name,
-			Image:            r.Image,
-			State:            r.State,
-			Status:           r.Status,
-			HealthStatus:     extractHealthStatus(r.Status),
-			Project:          project,
-			Ports:            ports,
-			Created:          time.Unix(r.Created, 0).UTC(),
-			CPUPercent:       0.0,
-			MemoryUsageBytes: 0,
+			ID:           r.ID[:min(12, len(r.ID))],
+			Name:         name,
+			Image:        r.Image,
+			State:        r.State,
+			Status:       r.Status,
+			HealthStatus: extractHealthStatus(r.Status),
+			Project:      project,
+			Ports:        ports,
+			Created:      time.Unix(r.Created, 0).UTC(),
 		}
 		containers = append(containers, c)
 	}
 
+	dc.populateContainerStats(ctx, containers)
+
 	return containers, nil
+}
+
+type rawDockerStats struct {
+	CPUStats struct {
+		CPUUsage struct {
+			TotalUsage  uint64   `json:"total_usage"`
+			PercpuUsage []uint64 `json:"percpu_usage"`
+		} `json:"cpu_usage"`
+		SystemCPUUsage uint64 `json:"system_cpu_usage"`
+		OnlineCPUs     int    `json:"online_cpus"`
+	} `json:"cpu_stats"`
+	PreCPUStats struct {
+		CPUUsage struct {
+			TotalUsage uint64 `json:"total_usage"`
+		} `json:"cpu_usage"`
+		SystemCPUUsage uint64 `json:"system_cpu_usage"`
+	} `json:"precpu_stats"`
+	MemoryStats struct {
+		Usage uint64            `json:"usage"`
+		Limit uint64            `json:"limit"`
+		Stats map[string]uint64 `json:"stats"`
+	} `json:"memory_stats"`
+	Networks map[string]struct {
+		RxBytes uint64 `json:"rx_bytes"`
+		TxBytes uint64 `json:"tx_bytes"`
+	} `json:"networks"`
+	BlkioStats struct {
+		IOServiceBytesRecursive []struct {
+			Op    string `json:"op"`
+			Value uint64 `json:"value"`
+		} `json:"io_service_bytes_recursive"`
+	} `json:"blkio_stats"`
+	PidsStats struct {
+		Current int `json:"current"`
+	} `json:"pids_stats"`
+}
+
+func (dc *DockerClient) populateContainerStats(ctx context.Context, containers []*domain.Container) {
+	dc.statsMu.Lock()
+	if time.Since(dc.statsAt) < dockerStatsCacheTTL && len(dc.statsCache) > 0 {
+		for _, c := range containers {
+			if st, ok := dc.statsCache[c.ID]; ok {
+				c.CPUPercent = st.CPUPercent
+				c.MemoryUsageBytes = st.MemoryUsageBytes
+				c.MemoryLimitBytes = st.MemoryLimitBytes
+				c.NetRxBytes = st.NetRxBytes
+				c.NetTxBytes = st.NetTxBytes
+				c.BlockReadBytes = st.BlockReadBytes
+				c.BlockWriteBytes = st.BlockWriteBytes
+				c.PIDs = st.PIDs
+			}
+		}
+		dc.statsMu.Unlock()
+		return
+	}
+	dc.statsMu.Unlock()
+
+	var running []*domain.Container
+	for _, c := range containers {
+		if strings.EqualFold(c.State, "running") {
+			running = append(running, c)
+		}
+	}
+	if len(running) == 0 {
+		return
+	}
+
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	var resMu sync.Mutex
+	freshCache := make(map[string]containerStatSnapshot, len(running))
+
+	for _, c := range running {
+		wg.Add(1)
+		go func(ctr *domain.Container) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			reqCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+			defer cancel()
+			st, ok := dc.fetchOneContainerStat(reqCtx, ctr.ID)
+			if !ok {
+				return
+			}
+			resMu.Lock()
+			freshCache[ctr.ID] = st
+			ctr.CPUPercent = st.CPUPercent
+			ctr.MemoryUsageBytes = st.MemoryUsageBytes
+			ctr.MemoryLimitBytes = st.MemoryLimitBytes
+			ctr.NetRxBytes = st.NetRxBytes
+			ctr.NetTxBytes = st.NetTxBytes
+			ctr.BlockReadBytes = st.BlockReadBytes
+			ctr.BlockWriteBytes = st.BlockWriteBytes
+			ctr.PIDs = st.PIDs
+			resMu.Unlock()
+		}(c)
+	}
+	wg.Wait()
+
+	if len(freshCache) > 0 {
+		dc.statsMu.Lock()
+		dc.statsCache = freshCache
+		dc.statsAt = time.Now()
+		dc.statsMu.Unlock()
+	}
+}
+
+func (dc *DockerClient) fetchOneContainerStat(ctx context.Context, id string) (containerStatSnapshot, bool) {
+	url := fmt.Sprintf("http://localhost/containers/%s/stats?stream=false", id)
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return containerStatSnapshot{}, false
+	}
+	resp, err := dc.httpClient.Do(req)
+	if err != nil {
+		return containerStatSnapshot{}, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return containerStatSnapshot{}, false
+	}
+
+	var raw rawDockerStats
+	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+		return containerStatSnapshot{}, false
+	}
+
+	var cpuPct float64
+	if raw.CPUStats.CPUUsage.TotalUsage >= raw.PreCPUStats.CPUUsage.TotalUsage &&
+		raw.CPUStats.SystemCPUUsage > raw.PreCPUStats.SystemCPUUsage {
+		cpuDelta := float64(raw.CPUStats.CPUUsage.TotalUsage - raw.PreCPUStats.CPUUsage.TotalUsage)
+		sysDelta := float64(raw.CPUStats.SystemCPUUsage - raw.PreCPUStats.SystemCPUUsage)
+		onlineCPUs := raw.CPUStats.OnlineCPUs
+		if onlineCPUs <= 0 {
+			onlineCPUs = len(raw.CPUStats.CPUUsage.PercpuUsage)
+		}
+		if onlineCPUs <= 0 {
+			onlineCPUs = 1
+		}
+		if sysDelta > 0 {
+			cpuPct = math.Round(((cpuDelta/sysDelta)*float64(onlineCPUs)*100.0)*100) / 100
+		}
+	}
+
+	memUsage := raw.MemoryStats.Usage
+	var reclaimable uint64
+	if raw.MemoryStats.Stats != nil {
+		if v, ok := raw.MemoryStats.Stats["inactive_file"]; ok {
+			reclaimable = v
+		} else if v, ok := raw.MemoryStats.Stats["cache"]; ok {
+			reclaimable = v
+		}
+	}
+	if memUsage > reclaimable {
+		memUsage -= reclaimable
+	}
+
+	var netRx, netTx uint64
+	for _, nw := range raw.Networks {
+		netRx += nw.RxBytes
+		netTx += nw.TxBytes
+	}
+
+	var blkRead, blkWrite uint64
+	for _, entry := range raw.BlkioStats.IOServiceBytesRecursive {
+		switch strings.ToLower(entry.Op) {
+		case "read":
+			blkRead += entry.Value
+		case "write":
+			blkWrite += entry.Value
+		}
+	}
+
+	return containerStatSnapshot{
+		CPUPercent:       cpuPct,
+		MemoryUsageBytes: int64(memUsage),
+		MemoryLimitBytes: int64(raw.MemoryStats.Limit),
+		NetRxBytes:       int64(netRx),
+		NetTxBytes:       int64(netTx),
+		BlockReadBytes:   int64(blkRead),
+		BlockWriteBytes:  int64(blkWrite),
+		PIDs:             raw.PidsStats.Current,
+	}, true
 }
 
 func (dc *DockerClient) GetContainerLogs(ctx context.Context, id string, tailLines int) (string, error) {
