@@ -1,7 +1,0 @@
-@import "tailwindcss";
-@import "./styles/tokens.css";
-
-@theme {
-  --font-sans: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}

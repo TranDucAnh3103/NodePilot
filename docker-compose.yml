@@ -1,96 +1,63 @@
+####################################
+# NODEPILOT COMPOSE (MongoDB)      #
+####################################
+# Run from repo root:
+#   docker compose --env-file compose/core.env --env-file compose/periphery.env up -d --build
+#
+# Alternative backends:
+#   FerretDB:   docker compose -f compose/ferretdb.compose.yaml --env-file compose/core.env --env-file compose/periphery.env up -d --build
+#   DocumentDB: docker compose -f compose/documentdb.compose.yaml --env-file compose/core.env --env-file compose/periphery.env up -d --build
+
 services:
-  hscc-api:
-    image: ${HSCC_IMAGE:-ghcr.io/tranducanh3103/nodepilot:latest}
+  mongo:
+    image: mongo
+    labels:
+      komodo.skip: # Prevent NodePilot from stopping with StopAllContainers
+    command: --quiet --wiredTigerCacheSizeGB 0.25
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+      - mongo-config:/data/configdb
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${KOMODO_DATABASE_USERNAME}
+      MONGO_INITDB_ROOT_PASSWORD: ${KOMODO_DATABASE_PASSWORD}
+
+  core:
+    image: nodepilot-core:local
     build:
       context: .
-      dockerfile: Dockerfile
-    container_name: nodepilot-hscc-api
+      # Use bin/core/aio.Dockerfile for full Rust from-source builds (>= 12 GiB RAM)
+      dockerfile: bin/core/ui-overlay.Dockerfile
+    init: true
     restart: unless-stopped
-    pid: "host"
-    group_add:
-      - "988"
-      - "0"
-    ports:
-      - "17880:17880"
-    environment:
-      - HSCC_ADDR=0.0.0.0:17880
-      - HSCC_DB_PATH=/var/lib/hscc/hscc.db
-      - HSCC_JWT_SECRET=${HSCC_JWT_SECRET:-nodepilot-secure-random-jwt-token-key-32b}
-      - HSCC_HELPER_SOCKET=/run/hscc/helper.sock
-      - HSCC_LOG_LEVEL=${HSCC_LOG_LEVEL:-INFO}
-      - WATCHTOWER_HTTP_URL=http://watchtower:8080
-      - WATCHTOWER_HTTP_TOKEN=${WATCHTOWER_TOKEN:-nodepilot-watchtower-auth-token}
-      - GITHUB_REPOSITORY=${GITHUB_REPOSITORY:-TranDucAnh3103/NodePilot}
-      - HSCC_VERSION=${HSCC_VERSION:-v1.0.0}
-      - HOST_PROC=/host/proc
-      - HOST_SYS=/host/sys
-      - HOST_ETC=/host/etc
-    labels:
-      - "com.centurylinklabs.watchtower.scope=nodepilot"
-    volumes:
-      # Persistent SQLite WAL database
-      - ./data:/var/lib/hscc:rw
-      # Read-only host Docker socket for 100% container observability
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      # Host root filesystem for accurate disk capacity & usage
-      - /:/host/root:ro
-      # Host kernel and system stats
-      - /proc:/host/proc:ro
-      - /sys:/host/sys:ro
-      - /etc:/host/etc:ro
-      # Systemd unit files and states on host
-      - /run/systemd/units:/run/systemd/units:ro
-      - /lib/systemd/system:/lib/systemd/system:ro
-      - /etc/systemd/system:/etc/systemd/system:ro
-      # Privileged root helper IPC socket
-      - /run/hscc:/run/hscc:ro
     depends_on:
-      - watchtower
-    deploy:
-      resources:
-        limits:
-          cpus: "0.50"
-          memory: 120M
-        reservations:
-          cpus: "0.05"
-          memory: 30M
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
-
-  # ==============================================================
-  # Watchtower: Automated Zero-Touch Container Updates
-  # ==============================================================
-  watchtower:
-    image: containrrr/watchtower:latest
-    container_name: nodepilot-watchtower
-    restart: unless-stopped
+      - mongo
+    ports:
+      - 9120:9120
+    env_file: ./compose/core.env
     environment:
-      - DOCKER_API_VERSION=1.44
-      # Automatically remove old/dangling container images after update (saves disk space!)
-      - WATCHTOWER_CLEANUP=true
-      # Check periodically every 24 hours (86400 seconds) in background
-      - WATCHTOWER_POLL_INTERVAL=86400
-      # Enable HTTP API for on-demand UI-triggered updates
-      - WATCHTOWER_HTTP_API_UPDATE=true
-      - WATCHTOWER_HTTP_API_TOKEN=${WATCHTOWER_TOKEN:-nodepilot-watchtower-auth-token}
-      # Restrict update scope to NodePilot containers only
-      - WATCHTOWER_SCOPE=nodepilot
-      - WATCHTOWER_INCLUDE_RESTARTING=true
+      KOMODO_DATABASE_ADDRESS: mongo:27017
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:rw
-    deploy:
-      resources:
-        limits:
-          cpus: "0.10"
-          memory: 35M
-        reservations:
-          cpus: "0.01"
-          memory: 15M
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "5m"
-        max-file: "2"
+      - keys:/config/keys
+      - ${COMPOSE_KOMODO_BACKUPS_PATH}:/backups
+
+  periphery:
+    image: nodepilot-periphery:local
+    build:
+      context: .
+      dockerfile: bin/periphery/aio.Dockerfile
+    init: true
+    restart: unless-stopped
+    depends_on:
+      - core
+    env_file: ./compose/periphery.env
+    volumes:
+      - keys:/config/keys
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /proc:/proc
+      - ${PERIPHERY_ROOT_DIRECTORY:-/etc/komodo}:${PERIPHERY_ROOT_DIRECTORY:-/etc/komodo}
+
+volumes:
+  mongo-data:
+  mongo-config:
+  keys:

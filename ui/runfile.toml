@@ -1,0 +1,15 @@
+[dev-ui]
+alias = "du"
+description = "starts the ui in dev mode"
+cmd = "npm run dev"
+
+[build-ui]
+alias = "bu"
+description = "generates fresh ts client and builds the ui"
+cmd = "npm run build"
+after = "gen-client"
+
+[preview-ui]
+alias = "pu"
+description = "runs preview server"
+cmd = "npm run preview"

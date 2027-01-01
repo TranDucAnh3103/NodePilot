@@ -1,111 +1,114 @@
-name: CI/CD Pipeline & Offload Builder
+name: CI
 
 on:
   push:
-    branches: [ master, main ]
-    tags: [ 'v*' ]
+    # master, main, and the release branches (eg. 2.4.0)
+    branches: [master, main, "[0-9]+.[0-9]+.[0-9]+"]
   pull_request:
-    branches: [ master, main ]
-  workflow_dispatch:
+    branches: [master, main, "[0-9]+.[0-9]+.[0-9]+"]
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The toolchain the release images build with: keep in sync
+  # with the rust:<version> images in bin/**/*.Dockerfile.
+  RUST_TOOLCHAIN: 1.99.1
+  # The node:<version> images in ui/Dockerfile and bin/core/*.Dockerfile.
+  NODE_VERSION: 26
 
 jobs:
-  # ==============================================================
-  # Job 1: Test & Lint Quality Gate
-  # ==============================================================
-  test:
-    name: Test & Typecheck
+  build:
+    name: Build & Test
     runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version-file: go.mod
-          cache: true
+          persist-credentials: false
 
-      - name: Run Go Unit Tests
-        run: go test -v -race ./...
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # master, 2026-10-01
         with:
-          node-version: 22
-          cache: 'npm'
-          cache-dependency-path: web/package-lock.json
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
 
-      - name: Install Frontend Dependencies
-        working-directory: web
-        run: npm ci
+      # - name: Cache cargo registry
+      #   uses: actions/cache@v4
+      #   with:
+      #     path: |
+      #       ~/.cargo/registry
+      #       ~/.cargo/git
+      #       target
+      #     key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+      #     restore-keys: |
+      #       ${{ runner.os }}-cargo-
 
-      - name: Build & Typecheck Frontend
-        working-directory: web
-        run: npm run build
+      - name: Build
+        run: cargo build --locked --verbose
 
-  # ==============================================================
-  # Job 2: Cross-compile Single Binaries (Offload from Homeserver)
-  # ==============================================================
-  build-binaries:
-    name: Build Standalone Binaries
-    needs: test
+      - name: Run tests
+        run: cargo test --locked --verbose
+
+      # The client's `blocking` feature (its own request and poll
+      # paths, published on crates.io) is enabled by no workspace
+      # member, so the build above never compiles it.
+      - name: Check blocking client
+        run: cargo check --locked --verbose -p komodo_client --features blocking
+
+  fmt:
+    name: Format
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        include:
-          - os: linux
-            arch: amd64
-            ext: ""
-          - os: windows
-            arch: amd64
-            ext: ".exe"
+
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
-          cache: 'npm'
-          cache-dependency-path: web/package-lock.json
+          persist-credentials: false
 
-      - name: Build Web SPA Assets
-        working-directory: web
-        run: |
-          npm ci
-          npm run build
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # master, 2026-10-01
         with:
-          go-version-file: go.mod
-          cache: true
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt
 
-      - name: Compile Go Binaries (${{ matrix.os }}/${{ matrix.arch }})
-        env:
-          CGO_ENABLED: 0
-          GOOS: ${{ matrix.os }}
-          GOARCH: ${{ matrix.arch }}
-        run: |
-          mkdir -p release-bin
-          SHORT_SHA=${GITHUB_SHA:0:7}
-          go build -ldflags="-s -w -X hscc/internal/platform/config.GitCommit=${SHORT_SHA}" -o release-bin/hscc-api-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }} ./cmd/hscc-api
-          go build -ldflags="-s -w -X hscc/internal/platform/config.GitCommit=${SHORT_SHA}" -o release-bin/hscc-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }} ./cmd/hscc-cli
+      - name: Check formatting
+        run: cargo fmt --all -- --check
 
-      - name: Upload Binaries as Artifacts
-        uses: actions/upload-artifact@v4
+  ui:
+    name: Build UI
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: nodepilot-binaries-${{ matrix.os }}-${{ matrix.arch }}
-          path: release-bin/*
+          persist-credentials: false
 
-      - name: Publish to GitHub Release (Tag Triggers)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+      - name: Install Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          files: release-bin/*
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          node-version: ${{ env.NODE_VERSION }}
+
+      # Like the image builds: the TS client first, which the UI links to.
+      # `npm test` builds it (tsc), then runs its own node tests: how it
+      # signs requests and websocket upgrades and handles refusals.
+      - name: Build & test TS client
+        working-directory: client/core/ts
+        run: npm ci && npm test
+
+      - name: Build UI
+        working-directory: ui
+        run: npm ci && npm run build
+
+      # Run UI node tests.
+      - name: Test UI
+        working-directory: ui
+        run: npm test
+
+      # The guards ui/eslint.config.js keeps, which no test covers:
+      # no plain react-query `useMutation` (the app's hooks forget a
+      # settled request's params and answer, which carry secrets), and
+      # every editor through Komodo's Monaco setup. ESLint is installed
+      # in ui/lint, a package of its own.
+      - name: Lint UI
+        working-directory: ui
+        run: npm run lint:install && npm run lint

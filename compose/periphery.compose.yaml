@@ -1,0 +1,43 @@
+####################################
+# NODEPILOT COMPOSE - PERIPHERY #
+####################################
+
+## This compose file will deploy:
+##   1. NodePilot Periphery
+##
+## Its settings are in periphery.env, next to this file: the address of Core, the Server
+## name to connect as, an onboarding key, the root directory. Pass it to compose as well,
+## for the variables this file uses from it (the image tag and the root directory):
+##   docker compose -p periphery -f periphery.compose.yaml --env-file periphery.env up -d
+
+services:
+  periphery:
+    image: nodepilot-periphery:local
+    build:
+      context: ..
+      dockerfile: bin/periphery/aio.Dockerfile
+    init: true
+    restart: unless-stopped
+    ## Full variable list + descriptions are available here:
+    ## https://github.com/TranDucAnh3103/NodePilot/blob/master/config/periphery.config.toml
+    env_file: ./periphery.env
+    volumes:
+      ## Mount private key storage volume
+      - keys:/config/keys
+      ## Mount external docker socket
+      - /var/run/docker.sock:/var/run/docker.sock
+      ## Allow Periphery to see processes and the host's network traffic outside of container
+      - /proc:/proc
+      ## Specify the Periphery agent root directory.
+      ## Must be the same inside and outside the container,
+      ## or docker will get confused. See https://github.com/moghtech/komodo/discussions/180.
+      ## Default: /etc/komodo. Set PERIPHERY_ROOT_DIRECTORY in periphery.env,
+      ## which is passed with --env-file as well so it is interpolated here.
+      - ${PERIPHERY_ROOT_DIRECTORY:-/etc/komodo}:${PERIPHERY_ROOT_DIRECTORY:-/etc/komodo}
+      ## Optionally mount a custom periphery.config.toml
+      # - /path/to/periphery.config.toml:/config/config.toml
+      ## Optionally mount custom root CA certificate to trust
+      # - /path/to/root_ca.crt:/usr/local/share/ca-certificates/root_ca.crt
+
+volumes:
+  keys:

@@ -1,178 +1,101 @@
-# NodePilot Home Server Control Center (HSCC)
+# NodePilot v2
 
-> **Single-Binary, Ultra-Lightweight & Secure Infrastructure Control Center for Private Homeservers**
-
-[![Go Version](https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat&logo=go)](https://golang.org)
-[![React Version](https://img.shields.io/badge/React-19-61DAFB?style=flat&logo=react)](https://react.dev)
-[![Tailwind CSS](https://img.shields.io/badge/Tailwind-v4-38B2AC?style=flat&logo=tailwind-css)](https://tailwindcss.com)
-[![License](https://img.shields.io/badge/License-Proprietary-blue.svg)](#)
+> **Nền tảng hợp nhất quản trị hạ tầng, container, build/deploy và giám sát đa máy chủ — được xây dựng lại từ mã nguồn [moghtech/komodo](https://github.com/moghtech/komodo) theo giấy phép `GPL-3.0-or-later`.**
 
 ---
 
-## 1. Tổng quan Dự án
+## 1. Tổng quan
 
-**NodePilot Home Server Control Center (HSCC)** là hệ thống kiểm soát và quan sát hạ tầng máy chủ gia đình toàn diện, được thiết kế chuyên biệt để hoạt động bền bỉ, bảo mật cao trên phần cứng khiêm tốn.
+**NodePilot v2** thay thế hoàn toàn kiến trúc Go/SQLite v1 (lưu trữ an toàn trên nhánh git `legacy-go`) bằng **Komodo Engine** — một hệ thống duy nhất, thống nhất đăng nhập, phân quyền RBAC và database:
 
-Toàn bộ hệ thống Backend, WebSocket telemetry theo thời gian thực và giao diện Web SPA được đóng gói thành **một file nhị phân duy nhất (Single Binary)**, loại bỏ hoàn toàn nhu cầu cài đặt Node.js hay Python daemon trên máy chủ sản xuất.
-
-### Phần cứng Mục tiêu & Ngân sách Tài nguyên
-- **Thiết bị máy chủ**: Laptop Acer Aspire 5733Z
-- **CPU**: Intel® Pentium® P6200 (2 Cores / 2 Threads, 2.13 GHz, Arrandale architecture)
-- **RAM**: ~3.5 GiB DDR3 (chia sẻ với Intel HD Graphics tích hợp)
-- **Hệ điều hành**: Ubuntu Server 24.04 LTS (x86_64)
-- **Màn hình Kiosk**: 15.6" HD WXGA (1366x768)
-- **Ngân sách bộ nhớ**:
-  - `hscc-api` (Backend + Web SPA): $\le \mathbf{120\text{ MiB}}$ RSS
-  - `hscc-helper` (Root IPC helper): $\le \mathbf{45\text{ MiB}}$ RSS
-  - CPU khi nghỉ (Idle, không có client): $\le \mathbf{1.5\%}$
+- **Core** (`bin/core`): Máy chủ điều phối trung tâm (Rust + Axum + MongoDB/FerretDB/DocumentDB), phục vụ REST API, OpenAPI Docs (`/docs`), WebSocket realtime, RBAC, webhooks và giao diện Web SPA trên cổng `:9120`.
+- **Periphery** (`bin/periphery`): Agent cài trên từng máy chủ đích (kết nối hai chiều an toàn với Core bằng khóa lai hậu lượng tử), quản lý Docker/Swarm, Git repos, builds, stacks, logs, terminals và thu thập telemetry.
+- **CLI (`km`)** (`bin/cli`): Công cụ dòng lệnh điều khiển toàn bộ API của NodePilot Core.
+- **UI** (`ui/`): React 19 + TypeScript 7 + Mantine 9 + TanStack Query/Table + Monaco Editor + Recharts + xterm.js + Vite 8.
 
 ---
 
-## 2. Triết lý Thiết kế Cốt lõi
+## 2. Đầy đủ tính năng
 
-### 2.1 100% Unrestricted Host Observability (Quan sát Toàn vẹn)
-- Hệ thống quan sát **100% workloads** thực tế đang chạy trên máy chủ:
-  - Tất cả Docker containers (`docker ps -a`), images, volumes và networks.
-  - Tất cả systemd units (`services`, `timers`, `sockets`, `mounts`) trên toàn OS.
-  - Tiến trình hệ thống, dung lượng từng phân vùng ổ cứng thật, băng thông mạng thời gian thực (RX/TX per sec) và nhiệt độ CPU.
-- **Nguyên tắc**: Không bao giờ ẩn giấu hay lọc bỏ workloads khỏi màn hình quan sát của quản trị viên.
-
-### 2.2 Strict Guardrail Execution (Điều khiển có Hàng rào Bảo vệ)
-- Khác với quyền quan sát không giới hạn, các thao tác điều khiển / can thiệp (Start, Stop, Restart, Signal, Prune) bị giới hạn nghiêm ngặt:
-  - **Denylist (Khóa an toàn phần cứng)**: Các dịch vụ trọng yếu (`ssh`, `sshd`, `tailscaled`, `cloudflared`, `nginx`, `caddy`, `docker`, `containerd`, `hscc-*`) tuyệt đối không thể tắt hay sửa đổi qua Web UI.
-  - **Allowlist (Chính sách mục tiêu được quản lý)**: Chỉ các dịch vụ/container được đăng ký trong `/etc/hscc/helper-policy.yaml` mới được phép thao tác.
-  - **Modal 2 bước & Idempotency**: Mọi thao tác nguy hiểm yêu cầu gõ xác nhận tên mục tiêu, tự động sinh header `Idempotency-Key` và lưu nhật ký kiểm toán không thể xóa/sửa (Append-only Audit Trail).
-
-### 2.3 UI/UX Pro Max & Chuẩn Chuyển động `animate-ui`
-- **Zero Emoji Policy**: Tuyệt đối không sử dụng emoji trong toàn bộ giao diện; 100% icon là vector SVG từ `lucide-react`.
-- **Giao diện Dark-first**: Thiết kế chuyên dụng cho môi trường vận hành hạ tầng 24/7, đạt độ tương phản WCAG 2.2 AA, font monospace hiển thị chi tiết metrics, PID, IP/Port, container IDs.
-- **Tối ưu hóa GPU Compositor**: Toàn bộ chuyển động (`animate-ui`) chạy trên luồng compositor (`transform`, `opacity`), tự ngắt khi ẩn tab, tôn trọng chuẩn trợ năng `prefers-reduced-motion`.
+- **Unified Monitoring & Telemetry Module (`/monitoring`)**: Module đo đạc bản địa chạy 100% trên API Core + Periphery + MongoDB (không container phụ, không cổng phụ, không iframe):
+  - **System Charts**: Biểu đồ CPU Utilization (min / avg / peak), Load Average 1m/5m/15m (kèm vạch ngưỡng logical threads), Memory Composition stacked (Active Used / Buff & Cache / ZFS ARC / Swap), Network Traffic (Ingress RX vs Egress TX), Storage Utilization (%) và Disk Mounts Breakdown.
+  - **Containers Telemetry**: Biểu đồ Top 10 Containers theo Memory (MiB) & CPU (%), bảng chi tiết `CPU`, `Memory`, `Net I/O`, `Block I/O`, `PIDs` liên kết thẳng sang trang quản lý từng container.
+  - **Processes Telemetry**: Biểu đồ Top 10 Processes theo Memory & CPU kèm bảng tiến trình (tôn trọng phân quyền `Processes` trên từng server).
+- **Multi-Server & Stats**: Kết nối không giới hạn máy chủ, theo dõi CPU, RAM, Disk, Network realtime và cảnh báo ngưỡng tài nguyên.
+- **Containers & Docker Compose Stacks**: Triển khai, cập nhật, xem logs, inspect, quản lý networks/volumes/images và Compose Stacks (trực tiếp trên UI, từ host path hoặc Git repo kèm webhook auto-redeploy).
+- **Docker Swarm**: Quản lý nodes, stacks, services, tasks, configs và secrets từ một dashboard duy nhất.
+- **Builds & Repos**: Tự động build Docker image từ Git repo, push lên container registry, tích hợp AWS Spot Builders, clone/pull repo và chạy script tự động.
+- **Procedures & Actions**: Chuỗi hóa nhiều bước thực thi (Procedures) và viết script tự động hóa TypeScript/Deno tích hợp `komodo_client` (Actions).
+- **Declarative Resource Sync**: Khai báo hạ tầng bằng file TOML trong Git repo và đồng bộ tự động hai chiều vào Core.
+- **Web Terminals**: Mở phiên terminal tương tác bền bỉ (persistent) trực tiếp trên trình duyệt cho Server và Container.
+- **Alerts, Updates & Schedules**: Trung tâm cảnh báo (Slack, Discord, ntfy, webhook, email), lịch sử kiểm toán toàn bộ thao tác (Updates), và lập lịch tự động (Schedules).
+- **Bảo mật & Phân quyền (RBAC)**: Quản lý Users, User Groups, phân quyền theo loại/từng resource, Local Auth, OIDC/OAuth, 2FA (TOTP), Passkeys, API Keys và Ed25519 Signing Keys.
+- **OpenAPI & SDKs**: Tài liệu API đầy đủ tại `/docs`, client libraries chính thức cho Rust (`client/core/rs`) và TypeScript (`client/core/ts`).
 
 ---
 
-## 3. Kiến trúc Hệ thống
+## 3. Khởi chạy nhanh với Docker Compose
 
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                      Client Browser (Web SPA)                               │
-│  React 19 + Tailwind CSS 4 + Lucide React + Animate UI + Apache ECharts    │
-└───────────────────────┬─────────────────────────────────────────────────────┘
-                        │ HTTPS (REST) & WSS (Metrics Stream 3s)
-                        ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│  hscc-api (Daemon không đặc quyền, chạy user 'hscc', cổng 17880)           │
-│  ├── Transport: Fiber v3 REST API & WebSocket Handler                       │
-│  ├── Embedded Assets: //go:embed web/dist/*                                 │
-│  ├── Auth Domain: Argon2id + JWT + HttpOnly Cookie Rotate                   │
-│  ├── Telemetry Engine: In-Memory RingBuffer (120 mẫu, chu kỳ quét 3s)       │
-│  └── Storage: SQLite (Chế độ WAL, bảng audit_events Append-only)            │
-└───────────────────────┬─────────────────────────────────────────────────────┘
-                        │ IPC Unix Domain Socket (/run/hscc/helper.sock)
-                        │ Versioned JSON Protocol + Xác thực SO_PEERCRED
-                        ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│  hscc-helper (Daemon có đặc quyền, chạy user 'root')                        │
-│  ├── Policy Engine: Đọc /etc/hscc/helper-policy.yaml (Allowlist & Denylist) │
-│  ├── System Execution: D-Bus systemd Manager & Docker Engine SDK            │
-│  └── Guardrail Lock: Chặn 100% yêu cầu can thiệp dịch vụ hạ tầng            │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
-
----
-
-## 4. Cấu trúc Mã nguồn
-
-```
-NodePilot-homeserver/
-├── AGENTS.md                  # Quy chuẩn kiến trúc, UI/UX Pro Max và Motion cho AI
-├── START.md                   # Hướng dẫn chi tiết biên dịch, cài đặt và khởi chạy
-├── README.md                  # Tài liệu tổng quan dự án
-├── web_dist.go                # Nhúng web/dist/* vào binary Go bằng go:embed
-├── cmd/
-│   ├── hscc-api/              # Daemon máy chủ REST API, WebSocket & Web SPA nhúng
-│   ├── hscc-helper/           # Daemon root điều khiển dịch vụ có bảo vệ Guardrail
-│   └── hscc-cli/              # Công cụ dòng lệnh bootstrap tài khoản & kiểm tra policy
-├── internal/
-│   ├── modules/
-│   │   ├── auth/              # Xác thực Argon2id, JWT, Rotate session token
-│   │   ├── system/            # Trình thu thập CPU Delta %, RAM, Swap, Disks, Nets, Temp
-│   │   ├── telemetry/         # RingBuffer in-memory 120 điểm & Single Shared Ticker
-│   │   ├── workloads/         # Quan sát 100% Docker & systemd, cơ chế mutate
-│   │   ├── guardrail/         # Bộ máy kiểm tra Allowlist và Denylist an toàn
-│   │   └── audit/             # Kho lưu trữ nhật ký kiểm toán Append-only
-│   ├── platform/
-│   │   ├── sqlite/            # Kết nối SQLite WAL mode và tự động chạy migrations
-│   │   ├── helperproto/       # Định dạng gói tin IPC JSON có phiên bản
-│   │   ├── security/          # Argon2id password hasher & JWT claim manager
-│   │   └── config/            # Cấu hình môi trường qua ENV
-│   └── transport/
-│       ├── http/              # Router REST API Fiber v3, Middleware bảo vệ
-│       └── ws/                # WebSocket endpoint metrics với bounded queue
-├── db/migrations/             # Schema di chuyển SQLite (bảng users, audit_events, ...)
-└── web/                       # Ứng dụng Single Page Application (React 19 + Vite)
-    ├── src/
-    │   ├── components/        # Navbar, Sidebar, Charts, ConfirmModal, StaleBanner
-    │   ├── views/             # Overview, Workloads, Services, Audit, Settings, Login
-    │   ├── lib/               # REST client, WebSocket client, Motion tokens
-    │   └── types/             # Kiểu dữ liệu TypeScript đồng bộ với Go structs
-    └── dist/                  # Kết quả biên dịch của Vite được nhúng vào Go
-```
-
----
-
-## 5. Tiến độ Phát triển (3-Sprint Roadmap)
-
-- [x] **Sprint 1 (Hoàn thành 100%)**:
-  - Khởi tạo kiến trúc Clean Architecture, SQLite WAL engine.
-  - Phân hệ xác thực đa tầng Argon2id + JWT + Refresh Token Rotation.
-  - Công cụ CLI bootstrap tài khoản quản trị ban đầu.
-  - Bộ máy Telemetry Host Snapshot (CPU Delta %, RAM/Swap, Disks, Networks, Temp).
-  - Telemetry Service với In-Memory Ring Buffer 120 điểm và WebSocket streaming 3s.
-  - Giao diện Web SPA chuẩn Dark-first, Zero Emoji, Animate UI và nhúng vào Single Binary Go.
-- [ ] **Sprint 2 (Đang triển khai)**:
-  - Daemon Privileged Root Helper (`hscc-helper`) giao tiếp qua Unix socket `/run/hscc/helper.sock`.
-  - Bộ máy Guardrail Policy Engine (Allowlist/Denylist).
-  - Phân hệ Docker Engine Observability (`all: true`) & systemd D-Bus Manager.
-  - Modal xác nhận thao tác 2 bước, `Idempotency-Key` và hệ thống Audit Trail bất biến.
-- [ ] **Sprint 3 (Theo kế hoạch)**:
-  - Quản lý Scheduled Tasks (Cron Jobs & Systemd Timers).
-  - Tối ưu hóa hiệu năng, profiling P6200, đóng gói Ubuntu systemd services và nghiệm thu toàn diện.
-
----
-
-## 6. Hướng dẫn Khởi chạy Nhanh
-
-### Cách 1: Khởi chạy 1-Click trên máy Dev (Thư mục `start/`)
-Dự án cung cấp bộ công cụ tự động hóa khởi chạy trên máy phát triển cá nhân:
-- **Nhấp đúp chuột vào file `start/start.bat`** để mở menu tương tác (Single Binary, Dev Hot-Reload, Docker Compose hoặc chạy Unit Tests).
-- Tài khoản quản trị mẫu được tự động tạo sẵn: `admin` / `adminpassword123`.
-- Xem chi tiết tại [start/README.md](file:///f:/Build/NodePilot-homeserver/start/README.md).
-
-### Cách 2: Triển khai Docker (Tiết kiệm CPU/RAM máy chủ qua CI/CD)
-GitHub Actions tự động biên dịch và đẩy image nhẹ sẵn có lên GitHub Container Registry (GHCR). Trên máy chủ, bạn chỉ cần kéo về chạy mà **không tốn 1% CPU biên dịch**:
+### Mặc định (MongoDB — 3 dịch vụ hợp nhất: `mongo`, `core`, `periphery`)
+Chỉnh sửa thông tin đăng nhập database, `KOMODO_HOST`, `KOMODO_JWT_SECRET`, `KOMODO_INIT_ADMIN_PASSWORD` trong [compose/core.env](compose/core.env) và [compose/periphery.env](compose/periphery.env) trước khi triển khai production.
 
 ```bash
-docker compose pull
-docker compose up -d
-docker compose exec hscc-api hscc-cli bootstrap --username admin --role admin
+docker compose --env-file compose/core.env --env-file compose/periphery.env up -d --build
 ```
 
-### Cách 2: Biên dịch Single Binary thủ công
-Xem hướng dẫn chi tiết tại [START.md](file:///f:/Build/NodePilot-homeserver/START.md).
+Sau khi khởi động, truy cập duy nhất tại:
+- **NodePilot Web UI & API**: `http://localhost:9120` (vào mục **Monitoring** trên sidebar hoặc **Deep Telemetry** trong trang **Stats**).
+
+> **Ghi chú build Core**: Mặc định các file Compose dùng [bin/core/ui-overlay.Dockerfile](bin/core/ui-overlay.Dockerfile) (build toàn bộ UI NodePilot từ source và overlay lên runtime `ghcr.io/moghtech/komodo-core:2`) để build nhanh (~30 giây) và an toàn trên máy Docker 6–8 GiB RAM. Trên máy build/CI có ≥ 12 GiB RAM, đổi `dockerfile` sang `bin/core/aio.Dockerfile` để biên dịch toàn bộ Rust Core từ mã nguồn.
+
+### Các lựa chọn Database thay thế
+- **FerretDB + PostgreSQL**:
+  ```bash
+  docker compose -f compose/ferretdb.compose.yaml --env-file compose/core.env --env-file compose/periphery.env up -d --build
+  ```
+- **DocumentDB**:
+  ```bash
+  docker compose -f compose/documentdb.compose.yaml --env-file compose/core.env --env-file compose/periphery.env up -d --build
+  ```
+- **Chỉ triển khai Periphery agent trên máy chủ phụ**:
+  ```bash
+  docker compose -f compose/periphery.compose.yaml --env-file compose/periphery.env up -d --build
+  ```
+
+---
+
+## 4. Phát triển cục bộ (Local Development)
 
 ```bash
-# 1. Biên dịch Frontend (React 19 + Tailwind v4 + Vite)
-cd web && npm run build && cd ..
+# Rust workspace
+cargo build --locked
+cargo test --locked
+cargo check --locked -p komodo_client --features blocking
+cargo fmt --all -- --check
 
-# 2. Biên dịch Binary Go (Tự động nhúng web/dist)
-go build -o bin/hscc-api.exe ./cmd/hscc-api
-go build -o bin/hscc-cli.exe ./cmd/hscc-cli
+# TypeScript Client (build trước UI)
+cd client/core/ts && npm ci && npm test
 
-# 3. Tạo tài khoản quản trị đầu tiên
-./bin/hscc-cli.exe bootstrap --username admin --role admin
-
-# 4. Khởi chạy máy chủ
-./bin/hscc-api.exe
+# Web UI (yêu cầu Node >= 26)
+cd ui && npm ci && npm test && npm run build
 ```
 
-Truy cập giao diện tại: `http://127.0.0.1:17880`
+> Toàn bộ biến môi trường `KOMODO_*` / `PERIPHERY_*` và gói client nội bộ (`komodo_client`, `periphery_client`) được giữ nguyên để đảm bảo tương thích tuyệt đối với giao thức, schema, OpenAPI và công cụ gốc.
+
+---
+
+## 5. Phiên bản cũ (NodePilot v1 — Go/SQLite)
+
+Mã nguồn NodePilot v1 (kiến trúc Go + SQLite single binary) được lưu giữ nguyên vẹn trên nhánh git `legacy-go`:
+
+```bash
+git checkout legacy-go
+```
+
+---
+
+## 6. Giấy phép & Ghi công
+
+Dự án **NodePilot v2** được phát hành theo giấy phép **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** — xem chi tiết tại file [LICENSE](LICENSE).
+
+Dự án được xây dựng dựa trên mã nguồn mở **[Komodo (`moghtech/komodo`)](https://github.com/moghtech/komodo)**. Xin cảm ơn đội ngũ tác giả **moghtech** và cộng đồng đóng góp.
